@@ -163,10 +163,15 @@ def build_listeners(settings: Settings, wake: bool) -> Listeners:
 
     listeners = Listeners(push_to_talk)
     if wake:
-        from app.wake_word import detector_from_settings, play_chime
+        from app.wake_word import detector_from_settings, make_verifier, play_chime
 
         print(f"Loading wake word ({settings.wake_model}, threshold {settings.wake_threshold})...")
         detector = detector_from_settings(settings)
+        verify = (
+            make_verifier(lambda audio: stt.transcribe(audio, bias=False).text)
+            if settings.wake_verify
+            else None
+        )
 
         def on_wake() -> None:
             play_chime(settings.output_device)
@@ -174,7 +179,7 @@ def build_listeners(settings: Settings, wake: bool) -> Listeners:
 
         def wake_listen() -> str | None:
             status("Waiting for 'Hey Jarvis'...")
-            return finish(lambda: mic.wait_for_wake_then_record(detector, on_wake), True)
+            return finish(lambda: mic.wait_for_wake_then_record(detector, on_wake, verify), True)
 
         listeners.wake = wake_listen
     return listeners

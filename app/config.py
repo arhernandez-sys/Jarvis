@@ -29,6 +29,17 @@ def _env_float(name: str, default: float) -> float:
         raise ValueError(f"{name} must be a number, got {raw!r}") from exc
 
 
+def _env_bool(name: str, default: bool) -> bool:
+    raw = (os.environ.get(name) or "").strip().lower()
+    if raw == "":
+        return default
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    if raw in ("0", "false", "no", "off"):
+        return False
+    raise ValueError(f"{name} must be true/false, got {raw!r}")
+
+
 @dataclass(frozen=True)
 class Settings:
     ollama_host: str = "http://127.0.0.1:11434"
@@ -73,6 +84,8 @@ class Settings:
     # "Hey Jarvis" scored ~0.99. Tune with: uv run python -m app.wake_word
     wake_model: str = "hey_jarvis_v0.1"
     wake_threshold: float = 0.7
+    # Re-check each wake with Whisper so rhymes ("Hey Travis") don't wake Jarvis.
+    wake_verify: bool = True
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -98,4 +111,5 @@ class Settings:
             output_device=os.environ.get("JARVIS_OUTPUT_DEVICE", defaults.output_device),
             wake_model=os.environ.get("JARVIS_WAKE_MODEL", defaults.wake_model),
             wake_threshold=_env_float("JARVIS_WAKE_THRESHOLD", defaults.wake_threshold),
+            wake_verify=_env_bool("JARVIS_WAKE_VERIFY", defaults.wake_verify),
         )

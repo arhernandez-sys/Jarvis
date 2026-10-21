@@ -4,10 +4,11 @@
 > Update this file at the end of every step.
 
 ## Current milestone
-**Milestone 7 (wake word): DONE and verified by automated and simulated tests (2026-10-21). Awaiting the user's live test.**
+**Milestone 7 (wake word): wake verifier added after user test (2026-10-21). Awaiting the user's re-test.**
+User test 1: "all Hey Jarvis worked", but "Hey Travis" woke it 2/2 at threshold 0.7.
 
 ## Next action
-1. User runs `uv run python -m app.wake_word` and says "Hey Jarvis" ~10 times plus near-misses ("Hey Travis", "Jarvis" in a sentence, TV/music). Reports the peak scores. Tune `JARVIS_WAKE_THRESHOLD` (default 0.7).
+1. User runs `uv run python -m app.wake_word` (now prints WAKE/REJECTED + what Whisper heard) and says "Hey Jarvis" ~10 times plus near-misses ("Hey Travis", "Jarvis" in a sentence, TV/music). Reports the peak scores. Tune `JARVIS_WAKE_THRESHOLD` (default 0.7).
 2. Then `uv run python -m app.main --wake` for a hands-free conversation; "go to sleep" or Ctrl+C exits.
 3. Milestone 8: computer control. Strict tool registry (validated args, allowlisted apps/paths/sites from config), Ollama tool-calling with qwen3, results reported only from tool output, confirmation for anything consequential. Start with: time/date, open approved app, open approved website, list files in an approved dir, read a selected text file, check whether an app/service is running.
 
@@ -107,6 +108,13 @@
 - Startup smoke test with the real mic reached "Waiting for 'Hey Jarvis'..."; afterwards no leftover processes (mic released).
 - Checks: pytest 60 passed; ruff and mypy clean.
 
+## M7 wake verifier (verified by automated tests + real-model simulation)
+- Problem: openWakeWord scores acoustic similarity, so "Hey Travis" rhymes past any threshold that still catches "Hey Jarvis" reliably.
+- Fix: **second-stage Whisper check**. On each wake, the last 2 s of audio is transcribed by base.en **with hotwords off** (`Transcriber.transcribe(bias=False)`, since a "Jarvis" bias could turn "Travis" into "Jarvis"). The wake is accepted only if a word is exactly in {jarvis, jervis, javis}; deliberately not fuzzy, because travis vs jarvis has a difflib ratio of 0.83. The check runs in a background thread (`_BackgroundCheck`) while the command is already being recorded, so nothing is lost. The chime plays once confirmed (~0.6 s after the wake); a rejected wake abandons the capture and waiting resumes. A verifier crash fails open (logged). Verifier transcripts are never logged (ambient speech).
+- Offline check: 28/28 correct across SAPI David/Zira + Kokoro am_adam/am_michael/bm_lewis/af_sarah/bf_emma ("Hey Jarvis[, cmd]" vs "Hey Travis[, cmd]"). ~0.6 s per check.
+- Real-model e2e (fake stream, wake threshold forced to 0.3 so Travis fires): Zira "Hey Travis" fired at 2.24 s and was **rejected**; then "Hey Jarvis, what time is it?" was confirmed and the command came through intact ("What time is it?").
+- Config: `JARVIS_WAKE_VERIFY` (default true). pytest 71 passed; ruff and mypy clean.
+
 ## Known issues / watch list
 - Latency ~3.3 s per voice turn. Further options: end_silence 1.0 s (-0.2 s), first-clause TTS chunking (-0.3 s), STT on GPU (not needed now).
 - Model sometimes makes soft offers it can't fulfil ("look up the current time instead?"). Real fix in M8: actions are claimed only via tool results.
@@ -132,5 +140,6 @@
 - [x] M6 natural conversation
 - [x] M6 user test ("it works now", after the key-interrupt fix)
 - [x] M7 wake word
-- [ ] M7 user live test + threshold tuning
+- [x] M7 user live test 1 (Jarvis OK; Travis false-wakes, fixed with verifier)
+- [ ] M7 user re-test with verifier
 - [ ] M8 computer control

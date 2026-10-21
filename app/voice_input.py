@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import logging
 import re
+import threading
 import time
 from collections import deque
 from collections.abc import Callable
@@ -165,6 +166,53 @@ class Recording:
         return len(self.audio) / SAMPLE_RATE
 
 
+WAKE_WINDOW_S = 2.0  # audio re-checked by the wake verifier
+
+
+class _WakeRejected(Exception):
+    pass
+
+
+class _BackgroundCheck:
+    """Runs a wake verifier in a thread; poll() raises _WakeRejected once it says no."""
+
+    def __init__(
+        self, verify: Callable[[Audio], bool], audio: Audio, on_wake: Callable[[], None] | None
+    ) -> None:
+        self._result: bool | None = None
+        self._on_wake = on_wake
+        self._announced = False
+        self._thread = threading.Thread(target=self._run, args=(verify, audio), daemon=True)
+        self._thread.start()
+
+    def _run(self, verify: Callable[[Audio], bool], audio: Audio) -> None:
+        try:
+            self._result = verify(audio)
+        except Exception:  # a broken verifier must not make Jarvis deaf; fail open
+            log.exception("wake verifier failed; accepting wake")
+            self._result = True
+
+    def poll(self) -> None:
+        if self._result is None:
+            return
+        if not self._result:
+            raise _WakeRejected
+        self._announce()
+
+    def wait(self) -> bool:
+        """Block until the verdict is in; announce the wake if confirmed."""
+        self._thread.join()
+        if self._result:
+            self._announce()
+        return bool(self._result)
+
+    def _announce(self) -> None:
+        if not self._announced:
+            self._announced = True
+            if self._on_wake:
+                self._on_wake()
+
+
 class Microphone:
     def __init__(self, device_name: str, cfg: EndpointConfig | None = None) -> None:
         self.cfg = cfg or EndpointConfig()
@@ -188,23 +236,44 @@ class Microphone:
         self,
         wake: WakeDetector,
         on_wake: Callable[[], None] | None = None,
+        verify: Callable[[Audio], bool] | None = None,
     ) -> Recording | None:
         """Block until the wake word is heard, then record the command from the same stream.
 
         Using one stream means a command spoken straight after the wake word isn't lost.
+        If `verify` is given it re-checks the ~2 s of audio around each detection in a
+        background thread while the command is already being recorded; rejected wakes are
+        dropped and waiting continues. on_wake runs once a wake is confirmed.
         Returns None if no command followed the wake word. The stream is closed on return,
         so nothing is captured while Jarvis replies.
         """
         try:
             with self._open() as stream:
-                wake.reset()
-                while not wake.feed(self._read(stream)):
-                    pass
-                if on_wake:
-                    on_wake()
-                return self._capture(stream)
+                while True:
+                    window = self._wait_for_wake(stream, wake)
+                    if verify is None:
+                        if on_wake:
+                            on_wake()
+                        return self._capture(stream)
+                    check = _BackgroundCheck(verify, window, on_wake)
+                    try:
+                        rec = self._capture(stream, check.poll)
+                    except _WakeRejected:
+                        continue
+                    if check.wait():
+                        return rec
         except sd.PortAudioError as exc:
             raise self._mic_error(exc) from exc
+
+    def _wait_for_wake(self, stream: sd.InputStream, wake: WakeDetector) -> Audio:
+        """Read until the wake word fires; return the last WAKE_WINDOW_S of audio."""
+        wake.reset()
+        recent: deque[Audio] = deque(maxlen=round(WAKE_WINDOW_S / BLOCK_S))
+        while True:
+            block = self._read(stream)
+            recent.append(block)
+            if wake.feed(block):
+                return np.concatenate(recent)
 
     def _open(self) -> sd.InputStream:
         return sd.InputStream(
@@ -216,10 +285,14 @@ class Microphone:
             extra_settings=self._extra,
         )
 
-    def _capture(self, stream: sd.InputStream) -> Recording | None:
+    def _capture(
+        self, stream: sd.InputStream, check: Callable[[], None] | None = None
+    ) -> Recording | None:
         self._vad.reset()
         ep = Endpointer(self.cfg)
         while True:
+            if check:
+                check()  # may raise _WakeRejected to abandon this capture
             block = self._read(stream)
             status = ep.feed(block, self._vad(block))
             if status is Status.TIMEOUT:
@@ -315,7 +388,9 @@ class Transcriber:
             self._model = _load_whisper(model, "cpu", "int8", cpu_threads)
             self.device = "cpu"
 
-    def transcribe(self, audio: Audio | str) -> Transcript:
+    def transcribe(self, audio: Audio | str, bias: bool = True) -> Transcript:
+        """Transcribe speech. bias=False disables hotwords (used to verify the wake word,
+        where biasing toward "Jarvis" would turn "Travis" into "Jarvis")."""
         t0 = time.perf_counter()
         segments, info = self._model.transcribe(
             audio,
@@ -324,7 +399,7 @@ class Transcriber:
             vad_filter=True,  # drops non-speech so Whisper doesn't hallucinate on silence
             condition_on_previous_text=False,
             without_timestamps=True,  # ~25% faster; we don't use timestamps
-            hotwords=self.hotwords,
+            hotwords=self.hotwords if bias else None,
         )
         text = " ".join(s.text.strip() for s in segments if s.no_speech_prob < 0.6).strip()
         if is_hallucination(text):
