@@ -1,0 +1,33 @@
+[project]
+name = "jarvis"
+version = "0.1.0"
+description = "Local-first voice assistant"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "ollama>=0.6.3",
+]
+
+[dependency-groups]
+dev = [
+    "mypy>=2.4.0",
+    "pytest>=9.1.1",
+    "ruff>=0.17.1",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+packages = ["app"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

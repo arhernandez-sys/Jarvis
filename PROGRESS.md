@@ -4,11 +4,11 @@
 > Update this file at the end of every step.
 
 ## Current milestone
-**Milestone 1 — Local AI brain: DONE (2026-10-20). Awaiting user confirmation of an interactive test before M2.**
+**Milestone 2 (Python text chat): DONE (2026-10-20). Awaiting the user's own interactive test before M3.**
 
 ## Next action
-1. User runs `ollama run qwen3:8b` in a terminal and chats briefly (type `/bye` to exit). Confirm it feels OK.
-2. Milestone 2: install `uv`, create a Python 3.12 venv in the repo, `pip install ollama` (official client), build `app/brain.py` + `app/main.py` text chat loop.
+1. User runs `uv run python -m app.main` in the repo and chats for several turns.
+2. Milestone 3: mic + STT. Plan: `sounddevice` for capture (select the Realtek headset mic explicitly, 16 kHz mono), record and play back a sample, then `faster-whisper` (CPU int8 first because VRAM is nearly full; measure GPU later). Verify Python 3.12 wheels for ctranslate2 first.
 
 ## Verified environment (2026-10-20, via automated diagnostics)
 | Item | Result |
@@ -39,6 +39,14 @@
 - Speed: ~70 tok/s generation (51.9 in the reload test). The first-ever load took 42 s (one-time). A cold reload takes 4.6 s. Default keep-alive is 5 min.
 - Quality: correct answers on the persona, explanation, and arithmetic tests (`think=true`, 10 s). For voice, use `think=false` (much lower latency) and enable thinking only for hard tasks.
 
+## Milestone 2 results (verified)
+- uv **0.13.4** (winget). Project Python **3.12.15** (uv-managed, `.python-version`); Store Python 3.13 untouched.
+- Deps pinned in `uv.lock`: ollama **0.6.3**, httpx 0.28.1, pydantic 2.14.1. Dev: pytest 9.1.1, ruff 0.17.1, mypy 2.4.0.
+- Code: `app/config.py` (env-var Settings), `app/conversation.py` (history + persona prompt, trims to 20 turns), `app/brain.py` (Ollama streaming, think=False, keep_alive 30m, errors mapped to BrainError), `app/main.py` (REPL: /help /reset /exit, Ctrl+C).
+- Checks: `uv run pytest -q` passed 9 tests; `ruff check` and `format --check` clean; `mypy` (strict, app/) clean.
+- Live: a 3-turn piped session recalled "Cane Pay" correctly (7.2 s total, model warm). Unreachable host gives a clean error and exit code 1.
+- Logs record events only (no conversation text); httpx request logs are suppressed.
+
 ## Known issues / watch list
 - **VRAM is nearly full with the LLM loaded.** STT (faster-whisper) will probably need CPU int8 or a small model. Do not raise num_ctx above 8192 without re-measuring.
 - Consider `keep_alive` of 30m+ in the app so the model stays warm between voice requests (avoids the 4.6 s reload).
@@ -49,5 +57,7 @@
 - [x] M0 automated diagnostics
 - [x] M0 user confirms: **headset with headphones** (Realtek). GitHub private repo created: github.com/arhernandez-sys/Jarvis
 - [x] M1 Ollama + qwen3:8b verified on GPU
-- [ ] M1 user interactive test
-- [ ] M2 Python chat loop
+- [x] M1 user interactive test (user: "model is good")
+- [x] M2 Python chat loop
+- [ ] M2 user interactive test
+- [ ] M3 mic + STT
