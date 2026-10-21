@@ -16,6 +16,7 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
+from typing import Protocol
 
 import numpy as np
 import numpy.typing as npt
@@ -149,6 +150,11 @@ class Endpointer:
 # --- microphone -------------------------------------------------------------------------
 
 
+class WakeDetector(Protocol):
+    def reset(self) -> None: ...
+    def feed(self, block: Audio) -> bool: ...
+
+
 @dataclass(frozen=True)
 class Recording:
     audio: Audio
@@ -170,32 +176,64 @@ class Microphone:
 
     def record_utterance(self, on_listening: Callable[[], None] | None = None) -> Recording | None:
         """Record until the speaker pauses. Returns None if nobody spoke before the timeout."""
-        self._vad.reset()
-        ep = Endpointer(self.cfg)
         try:
-            with sd.InputStream(
-                samplerate=SAMPLE_RATE,
-                channels=1,
-                dtype="float32",
-                blocksize=BLOCK,
-                device=self.device,
-                extra_settings=self._extra,
-            ) as stream:
+            with self._open() as stream:
                 if on_listening:
                     on_listening()
-                while True:
-                    block = self._read(stream)
-                    status = ep.feed(block, self._vad(block))
-                    if status is Status.TIMEOUT:
-                        return None
-                    if status is Status.DONE:
-                        return Recording(ep.audio(), ep.speech_level)
+                return self._capture(stream)
         except sd.PortAudioError as exc:
-            log.warning("microphone error: %s", exc)
-            raise VoiceInputError(
-                f"Microphone error: {exc}. Check the headset is plugged in and that "
-                "microphone access is allowed in Windows Settings > Privacy > Microphone."
-            ) from exc
+            raise self._mic_error(exc) from exc
+
+    def wait_for_wake_then_record(
+        self,
+        wake: WakeDetector,
+        on_wake: Callable[[], None] | None = None,
+    ) -> Recording | None:
+        """Block until the wake word is heard, then record the command from the same stream.
+
+        Using one stream means a command spoken straight after the wake word isn't lost.
+        Returns None if no command followed the wake word. The stream is closed on return,
+        so nothing is captured while Jarvis replies.
+        """
+        try:
+            with self._open() as stream:
+                wake.reset()
+                while not wake.feed(self._read(stream)):
+                    pass
+                if on_wake:
+                    on_wake()
+                return self._capture(stream)
+        except sd.PortAudioError as exc:
+            raise self._mic_error(exc) from exc
+
+    def _open(self) -> sd.InputStream:
+        return sd.InputStream(
+            samplerate=SAMPLE_RATE,
+            channels=1,
+            dtype="float32",
+            blocksize=BLOCK,
+            device=self.device,
+            extra_settings=self._extra,
+        )
+
+    def _capture(self, stream: sd.InputStream) -> Recording | None:
+        self._vad.reset()
+        ep = Endpointer(self.cfg)
+        while True:
+            block = self._read(stream)
+            status = ep.feed(block, self._vad(block))
+            if status is Status.TIMEOUT:
+                return None
+            if status is Status.DONE:
+                return Recording(ep.audio(), ep.speech_level)
+
+    @staticmethod
+    def _mic_error(exc: Exception) -> VoiceInputError:
+        log.warning("microphone error: %s", exc)
+        return VoiceInputError(
+            f"Microphone error: {exc}. Check the headset is plugged in and that "
+            "microphone access is allowed in Windows Settings > Privacy > Microphone."
+        )
 
     @staticmethod
     def _read(stream: sd.InputStream) -> Audio:

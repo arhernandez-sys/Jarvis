@@ -9,6 +9,7 @@ dependencies = [
     "kokoro-onnx>=0.6.1",
     "numpy>=2.5.4",
     "ollama>=0.6.3",
+    "openwakeword>=0.6",
     "sounddevice>=0.5.6",
 ]
 
@@ -21,6 +22,9 @@ dev = [
 
 [tool.uv]
 package = false
+# Windows-only app (Win32 console keys, WASAPI). Also lets openwakeword 0.6 resolve: its
+# Linux-only tflite-runtime dep has no cp312 wheels.
+environments = ["sys_platform == 'win32'"]
 
 [tool.ruff]
 line-length = 100
@@ -28,6 +32,9 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.ruff.lint.per-file-ignores]
+"scripts/download_models.py" = ["E501"]  # 64-char SHA-256 digests
 
 [tool.mypy]
 python_version = "3.12"
@@ -38,5 +45,5 @@ packages = ["app"]
 testpaths = ["tests"]
 
 [[tool.mypy.overrides]]
-module = ["sounddevice", "faster_whisper", "faster_whisper.*"]
+module = ["sounddevice", "faster_whisper", "faster_whisper.*", "openwakeword.*"]
 ignore_missing_imports = true

@@ -1,15 +1,17 @@
-"""Jarvis chat loop: push-to-talk voice or typed input, spoken replies.
+"""Jarvis chat loop: push-to-talk, wake word, or typed input, with spoken replies.
 
-Run with:  uv run python -m app.main [--text-only] [--mute]
+Run with:  uv run python -m app.main [--wake] [--text-only] [--mute]
 """
 
 from __future__ import annotations
 
 import argparse
 import logging
+import re
 import sys
 import time
 from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass
 from typing import Protocol
 
 from app.brain import Brain, BrainError
@@ -23,7 +25,17 @@ HELP = (
     "Enter interrupts and listens, Esc just stops it. Commands: /reset, /help, /exit."
 )
 TEXT_HELP = "Type a message. Commands: /reset, /help, /exit. Ctrl+C also exits."
+WAKE_HELP = (
+    "Hands-free: say 'Hey Jarvis', wait for the chime (or keep talking), then speak. "
+    "Say 'go to sleep' or press Ctrl+C to stop. Enter/Esc still interrupt speech."
+)
+PRIVACY = (
+    "Privacy: the microphone stays open while waiting for the wake word. Audio is "
+    "processed in memory on this PC and discarded; nothing is recorded or sent anywhere. "
+    "Windows shows the mic-in-use icon in the taskbar while it is active."
+)
 EXIT_COMMANDS = {"/exit", "/quit", "exit", "quit"}
+SLEEP_COMMANDS = {"go to sleep", "stop listening", "goodbye", "good bye", "shut down"}
 BOM = "\N{ZERO WIDTH NO-BREAK SPACE}"  # PowerShell prepends this to piped input
 
 # Returns the recognized text, or None if nothing usable was heard.
@@ -51,7 +63,17 @@ def setup_logging(settings: Settings) -> None:
 
 def status(text: str) -> None:
     """Show a transient state line (overwritten by whatever prints next)."""
-    print(f"\r{text:<24}", end="\r", flush=True)
+    print(f"\r{text:<40}", end="\r", flush=True)
+
+
+def is_sleep_command(text: str) -> bool:
+    """True for 'go to sleep', 'Jarvis, stop listening.', etc."""
+    words = re.sub(r"[^a-z ]", "", text.lower()).split()
+    if words and words[0] in ("hey", "ok", "okay"):
+        words = words[1:]
+    if words and words[0] == "jarvis":
+        words = words[1:]
+    return " ".join(words) in SLEEP_COMMANDS
 
 
 def respond(
@@ -70,7 +92,7 @@ def respond(
         for i, chunk in enumerate(brain.stream_reply(conversation)):
             if i == 0:
                 log.info("reply first_token=%.2fs", time.perf_counter() - t0)
-                print(f"\r{'':<24}\rJarvis: ", end="", flush=True)
+                print(f"\r{'':<40}\rJarvis: ", end="", flush=True)
             parts.append(chunk)
             print(chunk, end="", flush=True)
             yield chunk
@@ -99,23 +121,34 @@ def respond(
     return reply
 
 
-def build_listener(settings: Settings) -> Listener:
-    """Load the mic and Whisper. Raises VoiceInputError if audio isn't usable."""
+@dataclass
+class Listeners:
+    push_to_talk: Listener
+    wake: Listener | None = None
+
+
+def build_listeners(settings: Settings, wake: bool) -> Listeners:
+    """Load the mic, Whisper and (optionally) the wake word. Raises if audio isn't usable."""
     # Imported here so --text-only starts fast and works even if audio deps break.
-    from app.voice_input import VoiceInputError, microphone_from_settings, transcriber_from_settings
+    from app.voice_input import (
+        Recording,
+        VoiceInputError,
+        microphone_from_settings,
+        transcriber_from_settings,
+    )
 
     print(f"Loading speech recognition ({settings.stt_model} on {settings.stt_device})...")
     stt = transcriber_from_settings(settings)
     mic = microphone_from_settings(settings)
 
-    def listen() -> str | None:
+    def finish(capture: Callable[[], Recording | None], silent_timeout: bool) -> str | None:
         try:
-            rec = mic.record_utterance(lambda: status("Listening..."))
+            rec = capture()
         except VoiceInputError as exc:
             print(f"[mic error] {exc}")
             return None
         if rec is None:
-            print("[didn't hear anything]")
+            print("[didn't hear anything]" if not silent_timeout else "[no command heard]")
             return None
         status("Transcribing...")
         t = stt.transcribe(rec.audio)
@@ -125,7 +158,26 @@ def build_listener(settings: Settings) -> Listener:
             return None
         return t.text
 
-    return listen
+    def push_to_talk() -> str | None:
+        return finish(lambda: mic.record_utterance(lambda: status("Listening...")), False)
+
+    listeners = Listeners(push_to_talk)
+    if wake:
+        from app.wake_word import detector_from_settings, play_chime
+
+        print(f"Loading wake word ({settings.wake_model}, threshold {settings.wake_threshold})...")
+        detector = detector_from_settings(settings)
+
+        def on_wake() -> None:
+            play_chime(settings.output_device)
+            status("Listening...")
+
+        def wake_listen() -> str | None:
+            status("Waiting for 'Hey Jarvis'...")
+            return finish(lambda: mic.wait_for_wake_then_record(detector, on_wake), True)
+
+        listeners.wake = wake_listen
+    return listeners
 
 
 def build_speech(settings: Settings) -> SpeechOut:
@@ -140,9 +192,12 @@ def build_speech(settings: Settings) -> SpeechOut:
 
 def run(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Jarvis")
+    parser.add_argument("--wake", action="store_true", help="hands-free: say 'Hey Jarvis'")
     parser.add_argument("--text-only", action="store_true", help="disable the microphone")
     parser.add_argument("--mute", action="store_true", help="don't speak replies aloud")
     args = parser.parse_args(argv)
+    if args.wake and args.text_only:
+        parser.error("--wake needs the microphone; don't combine it with --text-only")
 
     settings = Settings.from_env()
     setup_logging(settings)
@@ -157,10 +212,10 @@ def run(argv: list[str] | None = None) -> int:
         return 1
 
     # Any audio failure should degrade to text, not crash.
-    listen: Listener | None = None
+    listeners: Listeners | None = None
     if not args.text_only:
         try:
-            listen = build_listener(settings)
+            listeners = build_listeners(settings, wake=args.wake)
         except Exception as exc:
             print(f"[warning] Voice input unavailable ({exc}). Continuing with typed input.")
             log.warning("voice input unavailable: %s", type(exc).__name__)
@@ -171,60 +226,74 @@ def run(argv: list[str] | None = None) -> int:
         except Exception as exc:
             print(f"[warning] Voice output unavailable ({exc}). Replies will be text only.")
             log.warning("voice output unavailable: %s", type(exc).__name__)
+    keys = default_key_source() if speech else None
 
+    ptt = listeners.push_to_talk if listeners else None
+    wake = listeners.wake if listeners else None
     conversation = Conversation(max_turns=settings.max_history_turns)
     log.info(
-        "session started model=%s stt=%s voice_in=%s voice_out=%s",
+        "session started model=%s stt=%s voice_in=%s wake=%s voice_out=%s keys=%s",
         settings.model,
         settings.stt_model,
-        listen is not None,
+        ptt is not None,
+        wake is not None,
         speech is not None,
+        keys is not None,
     )
-    print(f"\nJARVIS online ({settings.model}). {HELP if listen else TEXT_HELP}\n")
-
-    keys = default_key_source() if speech else None
-    log.info("key interrupts=%s", keys is not None)
+    print(f"\nJARVIS online ({settings.model}).")
+    if wake:
+        print(f"{WAKE_HELP}\n{PRIVACY}\n")
+    else:
+        print(f"{HELP if ptt else TEXT_HELP}\n")
 
     listen_now = False  # set when the user interrupted speech with Enter
     while True:
-        if listen_now:
-            text = ""
+        voice = False
+        if listen_now and ptt:
+            text, voice = ptt() or "", True
+        elif wake:
+            try:
+                text, voice = wake() or "", True
+            except KeyboardInterrupt:
+                print()
+                break
         else:
             try:
                 text = input("You: ").strip().lstrip(BOM).strip()
             except (KeyboardInterrupt, EOFError):
                 print()
                 break
+            if not text and ptt:
+                try:
+                    text, voice = ptt() or "", True
+                except KeyboardInterrupt:
+                    print("\n[cancelled]")
+                    continue
         listen_now = False
+        if not text:
+            continue
+        if voice:
+            print(f"You (voice): {text}")
+            if wake and is_sleep_command(text):
+                break
         lowered = text.lower()
         if lowered in EXIT_COMMANDS:
             break
         if lowered == "/help":
-            print(HELP if listen else TEXT_HELP)
+            print(WAKE_HELP if wake else HELP if ptt else TEXT_HELP)
             continue
         if lowered == "/reset":
             conversation.reset()
             print("[session history cleared]")
             continue
-        if not text:
-            if not listen:
-                continue
-            try:
-                text = listen() or ""
-            except KeyboardInterrupt:
-                print("\n[cancelled]")
-                continue
-            if not text:
-                continue
-            print(f"You (voice): {text}")
-        # Keys are watched only while Jarvis thinks/speaks, never while the mic is open.
-        # Push-to-talk also means the mic never records Jarvis's own voice.
+        # Keys are watched only while Jarvis thinks/speaks, never while the mic is open,
+        # and the mic stream is closed during replies so Jarvis never hears itself.
         with KeyWatcher(speech.stop if speech else None, keys) as watcher:
             try:
                 respond(brain, conversation, text, speech)
             except KeyboardInterrupt:
                 print("\n[cancelled]")
-        listen_now = watcher.listen_requested and listen is not None
+        listen_now = watcher.listen_requested
 
     print("Jarvis: Goodbye, sir.")
     if speech:

@@ -69,6 +69,11 @@ class Settings:
     # Substring of the output device name; empty string means the Windows default.
     output_device: str = ""
 
+    # Wake word (opt-in with --wake). 0.7 rejected "Hey Travis" (0.59) in testing while
+    # "Hey Jarvis" scored ~0.99. Tune with: uv run python -m app.wake_word
+    wake_model: str = "hey_jarvis_v0.1"
+    wake_threshold: float = 0.7
+
     @classmethod
     def from_env(cls) -> Settings:
         defaults = cls()
@@ -91,4 +96,6 @@ class Settings:
             tts_speed=_env_float("JARVIS_TTS_SPEED", defaults.tts_speed),
             tts_lang=os.environ.get("JARVIS_TTS_LANG", defaults.tts_lang),
             output_device=os.environ.get("JARVIS_OUTPUT_DEVICE", defaults.output_device),
+            wake_model=os.environ.get("JARVIS_WAKE_MODEL", defaults.wake_model),
+            wake_threshold=_env_float("JARVIS_WAKE_THRESHOLD", defaults.wake_threshold),
         )

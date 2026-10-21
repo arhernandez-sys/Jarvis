@@ -18,12 +18,16 @@ uv run python scripts/download_models.py # Kokoro voice model (~340 MB, checksum
 uv run python -m app.main                # Enter = speak, or type; replies are spoken
 ```
 
-Flags: `--text-only` (no mic), `--mute` (no speech output).
+Flags: `--wake` (hands-free: say "Hey Jarvis"), `--text-only` (no mic), `--mute` (no speech output).
+
+Wake-word privacy: with `--wake` the mic stays open, but audio is scored in memory and discarded; nothing is stored or sent. The pretrained hey_jarvis model is CC BY-NC-SA 4.0 (personal/non-commercial use only).
 
 Component tests:
 ```powershell
 uv run python -m app.voice_input --playback   # mic + speech recognition
 uv run python -m app.voice_output --voices    # audition British voices
+uv run python -m app.wake_word                # live wake-word score meter
+uv run python -m app.console_keys             # check Enter/Esc detection
 uv run python -m app.voice_output --voice bm_lewis --speed 1.1 --say "Hello, sir."
 ```
 

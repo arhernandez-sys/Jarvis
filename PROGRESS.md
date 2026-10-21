@@ -4,12 +4,12 @@
 > Update this file at the end of every step.
 
 ## Current milestone
-**Milestone 6 (natural conversation): key-interrupt bug fixed (2026-10-21). Awaiting the user's re-test.**
-User report on the first M6 build: "it just keeps listening without me clicking anything, and Enter or Esc does nothing".
+**Milestone 7 (wake word): DONE and verified by automated and simulated tests (2026-10-21). Awaiting the user's live test.**
 
 ## Next action
-1. User first runs `uv run python -m app.console_keys` (should print `detected: enter/esc`), and says which terminal they use. Then `uv run python -m app.main`: check that it waits for Enter between turns, check responsiveness, then press Enter while Jarvis is talking (should stop and listen immediately) and Esc (stops only). Confirm base.en recognizes their voice as well as small.en did. If not, set `JARVIS_STT_MODEL=small.en`. Optional: `JARVIS_END_SILENCE_S=1.0` saves 0.2 s per turn if it doesn't cut them off.
-2. Milestone 7: wake word ("Jarvis") with openWakeWord (ONNX). Check maintenance, Windows/py3.12 support, and whether a pretrained "hey jarvis" model exists. Keep push-to-talk as the fallback. Idle CPU use, false activations, no ambient audio stored. Explain privacy.
+1. User runs `uv run python -m app.wake_word` and says "Hey Jarvis" ~10 times plus near-misses ("Hey Travis", "Jarvis" in a sentence, TV/music). Reports the peak scores. Tune `JARVIS_WAKE_THRESHOLD` (default 0.7).
+2. Then `uv run python -m app.main --wake` for a hands-free conversation; "go to sleep" or Ctrl+C exits.
+3. Milestone 8: computer control. Strict tool registry (validated args, allowlisted apps/paths/sites from config), Ollama tool-calling with qwen3, results reported only from tool output, confirmation for anything consequential. Start with: time/date, open approved app, open approved website, list files in an approved dir, read a selected text file, check whether an app/service is running.
 
 ## Verified environment (2026-10-20, via automated diagnostics)
 | Item | Result |
@@ -97,6 +97,16 @@ User report on the first M6 build: "it just keeps listening without me clicking 
 - Fix: new `app/console_keys.py` with Win32 `ReadConsoleInputW` via ctypes. **Only key-down events of VK_RETURN/VK_ESCAPE count**; everything else is discarded; the buffer is flushed when the watcher starts; it never blocks; it's disabled if there's no interactive console. The watcher is now active **only around respond() (thinking/speaking), never while the mic is open**.
 - Diagnostic: `uv run python -m app.console_keys`. Tests: KeyWatcher with fake key source, INPUT_RECORD layout (20 bytes, union at offset 4). pytest 49 passed; ruff and mypy clean.
 
+## Milestone 7 results (verified)
+- **openwakeword 0.6.0** (code Apache-2.0; last release 2024-02, last commit 2025-12, 133 open issues, so lightly maintained). **Pretrained models CC BY-NC-SA 4.0: non-commercial only** (fine for personal Jarvis; not for products). Porcupine was rejected: it needs a Picovoice account/key with online validation.
+- uv lock was resolving openwakeword **0.4.0**: 0.6.0 depends on tflite-runtime (Linux marker) with no cp312 wheels, and uv resolves universally. Fix: `[tool.uv] environments = ["sys_platform == 'win32'"]` (the app is Windows-only anyway).
+- Models: `models/openwakeword/` melspectrogram.onnx, embedding_model.onnx, hey_jarvis_v0.1.onnx from release v0.5.1. **No published digests**, so SHA-256 values were pinned on first download (trust-on-first-use) in `scripts/download_models.py`. Only these 3 files are downloaded (the package's own download_models fetches everything, unverified).
+- Bench (SAPI voices David/Zira + light noise): "Hey Jarvis" / "Hey Jarvis, what time is it?" ~0.999; **"Jarvis." alone also wakes (0.995)**; "Hey Travis" 0.34/**0.59**; unrelated sentences 0.06–0.16; 60 s of noise at 2 levels gave 0 frames ≥0.5. CPU **2.06 ms per 80 ms frame (~2.6% of one core)**. **Threshold set to 0.7.**
+- Design: `app/wake_word.py` WakeWordDetector (regroups 512-sample blocks into 1280-sample int16 frames, resets after a detection), chime (2 tones, 180 ms, faded), live score meter CLI. `Microphone.wait_for_wake_then_record()` uses **one stream** for wake plus command. Simulated e2e: "Hey Jarvis, what time is it?" said without a pause gave the command "What time is it?" intact; wake-only gave "no command heard" after 6 s. The stream is closed during replies (no self-wake, no stale audio). The KeyWatcher still covers replies.
+- main: `--wake` (opt-in; push-to-talk stays the default). Privacy notice at start. Sleep commands: "go to sleep", "stop listening", "goodbye", "shut down" (optionally prefixed "hey jarvis"). `--wake --text-only` is rejected.
+- Startup smoke test with the real mic reached "Waiting for 'Hey Jarvis'..."; afterwards no leftover processes (mic released).
+- Checks: pytest 60 passed; ruff and mypy clean.
+
 ## Known issues / watch list
 - Latency ~3.3 s per voice turn. Further options: end_silence 1.0 s (-0.2 s), first-clause TTS chunking (-0.3 s), STT on GPU (not needed now).
 - Model sometimes makes soft offers it can't fulfil ("look up the current time instead?"). Real fix in M8: actions are claimed only via tool results.
@@ -120,5 +130,7 @@ User report on the first M6 build: "it just keeps listening without me clicking 
 - [x] M5 TTS
 - [x] M5 user listening test ("speech is clear and good"; kept bm_george @1.0)
 - [x] M6 natural conversation
-- [ ] M6 user test
-- [ ] M7 wake word
+- [x] M6 user test ("it works now", after the key-interrupt fix)
+- [x] M7 wake word
+- [ ] M7 user live test + threshold tuning
+- [ ] M8 computer control
