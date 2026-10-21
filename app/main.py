@@ -1,6 +1,6 @@
-"""Jarvis chat loop: push-to-talk voice or typed input.
+"""Jarvis chat loop: push-to-talk voice or typed input, spoken replies.
 
-Run with:  uv run python -m app.main [--text-only]
+Run with:  uv run python -m app.main [--text-only] [--mute]
 """
 
 from __future__ import annotations
@@ -16,14 +16,16 @@ from app.config import Settings
 from app.conversation import Conversation
 
 HELP = (
-    "Press Enter on an empty line to speak, or type a message. "
-    "Commands: /reset (forget this session), /help, /exit. Ctrl+C also exits."
+    "Press Enter on an empty line to speak, or type a message. Ctrl+C while Jarvis is "
+    "talking stops the speech. Commands: /reset (forget this session), /help, /exit."
 )
 TEXT_HELP = "Type a message. Commands: /reset, /help, /exit. Ctrl+C also exits."
 EXIT_COMMANDS = {"/exit", "/quit", "exit", "quit"}
 
 # Returns the recognized text, or None if nothing usable was heard.
 Listener = Callable[[], str | None]
+# Speaks text aloud, blocking until done.
+Speak = Callable[[str], None]
 
 log = logging.getLogger("jarvis")
 
@@ -40,8 +42,8 @@ def setup_logging(settings: Settings) -> None:
     logging.getLogger("faster_whisper").setLevel(logging.WARNING)
 
 
-def chat_once(brain: Brain, conversation: Conversation, text: str) -> bool:
-    """Send one user message and stream the reply. Returns False if the call failed."""
+def chat_once(brain: Brain, conversation: Conversation, text: str) -> str | None:
+    """Send one user message and stream the reply. Returns the reply, or None on failure."""
     conversation.add_user(text)
     print("Jarvis: ", end="", flush=True)
     parts: list[str] = []
@@ -56,7 +58,7 @@ def chat_once(brain: Brain, conversation: Conversation, text: str) -> bool:
     except BrainError as exc:
         print(f"\n[error] {exc}")
         conversation.discard_last_user()
-        return False
+        return None
     except KeyboardInterrupt:
         print("\n[interrupted]")
     print()
@@ -67,16 +69,26 @@ def chat_once(brain: Brain, conversation: Conversation, text: str) -> bool:
         conversation.add_assistant(reply)
     else:
         conversation.discard_last_user()
-    return True
+    return reply
 
 
-def voice_turn(listen: Listener, brain: Brain, conversation: Conversation) -> bool:
-    """One push-to-talk turn. Returns True if a message was sent to the model."""
+def respond(brain: Brain, conversation: Conversation, text: str, speak: Speak | None) -> str | None:
+    """Get the reply to text and, if speech output is enabled, say it aloud."""
+    reply = chat_once(brain, conversation, text)
+    if reply and speak:
+        speak(reply)
+    return reply
+
+
+def voice_turn(
+    listen: Listener, brain: Brain, conversation: Conversation, speak: Speak | None = None
+) -> str | None:
+    """One push-to-talk turn. Returns the reply, or None if nothing was sent to the model."""
     text = listen()
     if not text:
-        return False
+        return None
     print(f"You (voice): {text}")
-    return chat_once(brain, conversation, text)
+    return respond(brain, conversation, text, speak)
 
 
 def build_listener(settings: Settings) -> Listener:
@@ -109,9 +121,28 @@ def build_listener(settings: Settings) -> Listener:
     return listen
 
 
+def build_speaker(settings: Settings) -> Speak:
+    """Load Kokoro TTS. Raises VoiceOutputError if speech output isn't usable."""
+    from app.voice_output import VoiceOutputError, speaker_from_settings
+
+    print(f"Loading voice ({settings.tts_voice})...")
+    speaker = speaker_from_settings(settings)
+    speaker.synthesize("Ready.")  # first ONNX run is ~2x slower; pay that cost at startup
+
+    def speak(text: str) -> None:
+        try:
+            if not speaker.say(text):
+                print("[speech stopped]")
+        except VoiceOutputError as exc:
+            print(f"[speech error] {exc}")
+
+    return speak
+
+
 def run(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Jarvis")
     parser.add_argument("--text-only", action="store_true", help="disable the microphone")
+    parser.add_argument("--mute", action="store_true", help="don't speak replies aloud")
     args = parser.parse_args(argv)
 
     settings = Settings.from_env()
@@ -126,20 +157,29 @@ def run(argv: list[str] | None = None) -> int:
         log.error("startup check failed")
         return 1
 
+    # Any audio failure should degrade to text, not crash.
     listen: Listener | None = None
     if not args.text_only:
         try:
             listen = build_listener(settings)
-        except Exception as exc:  # any audio failure should degrade to text, not crash
-            print(f"[warning] Voice input unavailable ({exc}). Continuing in text-only mode.")
+        except Exception as exc:
+            print(f"[warning] Voice input unavailable ({exc}). Continuing with typed input.")
             log.warning("voice input unavailable: %s", type(exc).__name__)
+    speak: Speak | None = None
+    if not args.mute:
+        try:
+            speak = build_speaker(settings)
+        except Exception as exc:
+            print(f"[warning] Voice output unavailable ({exc}). Replies will be text only.")
+            log.warning("voice output unavailable: %s", type(exc).__name__)
 
     conversation = Conversation(max_turns=settings.max_history_turns)
     log.info(
-        "session started model=%s num_ctx=%s voice=%s",
+        "session started model=%s num_ctx=%s voice_in=%s voice_out=%s",
         settings.model,
         settings.num_ctx,
         listen is not None,
+        speak is not None,
     )
     print(f"\nJARVIS online ({settings.model}). {HELP if listen else TEXT_HELP}\n")
 
@@ -154,7 +194,9 @@ def run(argv: list[str] | None = None) -> int:
         if not text:
             if listen:
                 try:
-                    voice_turn(listen, brain, conversation)
+                    # Push-to-talk: the mic only opens after speech output has finished,
+                    # so Jarvis never transcribes its own voice.
+                    voice_turn(listen, brain, conversation, speak)
                 except KeyboardInterrupt:
                     print("\n[cancelled]")
             continue
@@ -167,9 +209,11 @@ def run(argv: list[str] | None = None) -> int:
             conversation.reset()
             print("[session history cleared]")
             continue
-        chat_once(brain, conversation, text)
+        respond(brain, conversation, text, speak)
 
     print("Jarvis: Goodbye, sir.")
+    if speak:
+        speak("Goodbye, sir.")
     log.info("session ended turns=%s", conversation.turn_count)
     return 0
 

@@ -20,25 +20,35 @@ class FakeBrain(Brain):
         yield from self.reply
 
 
-def test_voice_turn_sends_transcript_to_model() -> None:
+def test_voice_turn_sends_transcript_to_model_and_speaks_reply() -> None:
     brain, conv = FakeBrain(), Conversation(system_prompt="SYS")
-    assert voice_turn(lambda: "Jarvis, are you there?", brain, conv) is True
-    assert brain.calls == 1
+    spoken: list[str] = []
+    assert voice_turn(lambda: "Jarvis, are you there?", brain, conv, spoken.append) == (
+        "Good evening."
+    )
+    assert spoken == ["Good evening."]
     assert conv.messages()[1:] == [
         {"role": "user", "content": "Jarvis, are you there?"},
         {"role": "assistant", "content": "Good evening."},
     ]
 
 
-def test_voice_turn_with_no_speech_does_not_call_model() -> None:
+def test_voice_turn_with_no_speech_does_not_call_model_or_speak() -> None:
     brain, conv = FakeBrain(), Conversation()
-    assert voice_turn(lambda: None, brain, conv) is False
-    assert voice_turn(lambda: "", brain, conv) is False
+    spoken: list[str] = []
+    assert voice_turn(lambda: None, brain, conv, spoken.append) is None
+    assert voice_turn(lambda: "", brain, conv, spoken.append) is None
     assert brain.calls == 0
-    assert conv.turn_count == 0
+    assert spoken == []
 
 
-def test_failed_reply_does_not_leave_dangling_user_message() -> None:
+def test_failed_reply_is_not_spoken_and_leaves_no_dangling_message() -> None:
     conv = Conversation()
-    assert chat_once(FakeBrain(fail=True), conv, "hello") is False
+    spoken: list[str] = []
+    assert voice_turn(lambda: "hello", FakeBrain(fail=True), conv, spoken.append) is None
+    assert spoken == []
     assert conv.turn_count == 0
+
+
+def test_chat_once_returns_reply_text() -> None:
+    assert chat_once(FakeBrain(reply=["Hi ", "there."]), Conversation(), "hello") == "Hi there."

@@ -56,6 +56,14 @@ class Settings:
     # Pause length that ends an utterance. Raise it if Jarvis cuts you off mid-sentence.
     end_silence_s: float = 1.2
 
+    # Text-to-speech (Kokoro, CPU). fp32 model: the int8 one measured ~6x slower on the 3700X.
+    models_dir: Path = PROJECT_ROOT / "models"
+    tts_voice: str = "bm_george"
+    tts_speed: float = 1.0  # 0.5-2.0
+    tts_lang: str = "en-gb"
+    # Substring of the output device name; empty string means the Windows default.
+    output_device: str = ""
+
     @classmethod
     def from_env(cls) -> Settings:
         defaults = cls()
@@ -72,4 +80,8 @@ class Settings:
             input_device=os.environ.get("JARVIS_INPUT_DEVICE", defaults.input_device),
             vad_threshold=_env_float("JARVIS_VAD_THRESHOLD", defaults.vad_threshold),
             end_silence_s=_env_float("JARVIS_END_SILENCE_S", defaults.end_silence_s),
+            tts_voice=os.environ.get("JARVIS_TTS_VOICE", defaults.tts_voice),
+            tts_speed=_env_float("JARVIS_TTS_SPEED", defaults.tts_speed),
+            tts_lang=os.environ.get("JARVIS_TTS_LANG", defaults.tts_lang),
+            output_device=os.environ.get("JARVIS_OUTPUT_DEVICE", defaults.output_device),
         )

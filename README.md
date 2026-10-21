@@ -13,8 +13,18 @@ Status and resume point: see [PROGRESS.md](PROGRESS.md).
 ## Setup and run (PowerShell)
 ```powershell
 cd C:\Users\arthd\source\repos\Jarvis
-uv sync                      # creates .venv with Python 3.12 and pinned deps from uv.lock
-uv run python -m app.main    # text chat with Jarvis (/help, /reset, /exit)
+uv sync                                  # .venv with Python 3.12 + pinned deps (uv.lock)
+uv run python scripts/download_models.py # Kokoro voice model (~340 MB, checksum-verified)
+uv run python -m app.main                # Enter = speak, or type; replies are spoken
+```
+
+Flags: `--text-only` (no mic), `--mute` (no speech output).
+
+Component tests:
+```powershell
+uv run python -m app.voice_input --playback   # mic + speech recognition
+uv run python -m app.voice_output --voices    # audition British voices
+uv run python -m app.voice_output --voice bm_lewis --speed 1.1 --say "Hello, sir."
 ```
 
 Optional settings are environment variables; see `.env.example`.

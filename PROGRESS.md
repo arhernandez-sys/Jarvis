@@ -4,11 +4,11 @@
 > Update this file at the end of every step.
 
 ## Current milestone
-**Milestone 4 (voice to AI): DONE and verified by automated and live tests (2026-10-20). Awaiting the user's voice test.**
+**Milestone 5 (spoken replies): DONE and verified by automated and live tests (2026-10-20). Awaiting the user's listening test and voice choice.** This is the first complete voice loop.
 
 ## Next action
-1. User runs `uv run python -m app.main`, presses Enter on an empty line, speaks, and checks the transcript plus reply. Typing still works. `--text-only` skips the mic.
-2. Milestone 5: local TTS. Evaluate Piper (piper-tts, ONNX, CPU) vs Kokoro (82M, ONNX). Verify Windows/py3.12 wheels and current maintenance first. Play through the headset (Windows default output, index 4). Never record while speaking (push-to-talk makes this simple). Voice/speed configurable.
+1. User: `uv run python -m app.voice_output --voices` (pick a voice), then `uv run python -m app.main` for a full spoken conversation. Report the chosen voice/speed and how the response delay feels.
+2. Milestone 6: natural conversation. Main goal is to cut the ~4.7 s speech-end-to-audio latency: stream LLM sentences into TTS, try a shorter end-silence (~0.8 s with Silero), base.en vs small.en (or STT on GPU), clear state indicators (idle/listening/thinking/speaking), interruption, and spoken-length tuning.
 
 ## Verified environment (2026-10-20, via automated diagnostics)
 | Item | Result |
@@ -68,7 +68,19 @@
 - E2E from WAV: STT 2.5 s, then the correct refusal for "open VS Code / check website".
 - Checks: pytest 25 passed; ruff and mypy clean.
 
+## Milestone 5 results (verified)
+- TTS: **kokoro-onnx 0.6.1** (MIT; Kokoro-82M model Apache-2.0) + espeakng-loader 0.2.4 + phonemizer 3.4.0. Chosen over Piper 1.8.0 (GPL-3.0) for British voice quality and license.
+- Model files in `models/kokoro/` (gitignored) from GitHub release `model-files-v1.1`, **SHA-256 verified**. `scripts/download_models.py` re-downloads them with pinned digests. Voices load via `np.load` (allow_pickle False by default), so there's no pickle risk.
+- Bench (CPU, 3700X): **fp32 RTF ~0.30** (7.8 s audio in 2.35 s, short sentence 0.54 s). **int8 RTF ~1.6** (slower than realtime, so deleted). Voices: bm_george (default), bm_lewis, bm_daniel, bm_fable, bf_*.
+- `app/voice_output.py`: clean_for_speech (markdown/links/emoji/dashes), split_sentences (merge <20 chars), Speaker.say() pipelines synthesis (main thread) with playback (thread, 100 ms writes). Ctrl+C means stop() and stream.abort() for an immediate stop. Speed is validated 0.5–2.0, and unknown voices list the alternatives.
+- `app/audio_devices.py`: find_device/describe_devices moved here (shared, no Whisper import).
+- main.py: replies spoken after the text streams; `--mute`; TTS warmup at startup; spoken "Goodbye, sir." Push-to-talk means the mic opens only after speech finishes, so there's no self-transcription (headset also prevents echo).
+- Latency: LLM first token 0.28–0.33 s; TTS first audio 0.54–0.90 s (1.20 s before warmup). Full loop from speech end to audio is about 4.7 s (1.2 s end-silence + ~2.1 s STT + ~0.5 s LLM + ~0.6–0.9 s TTS).
+- VRAM with LLM loaded: 7.33/8.19 GB (TTS and STT on CPU).
+- Checks: pytest 31 passed; ruff and mypy clean.
+
 ## Known issues / watch list
+- Latency ~4.7 s per voice turn. M6 target is under 2.5 s.
 - Model sometimes makes soft offers it can't fulfil ("look up the current time instead?"). Real fix in M8: actions are claimed only via tool results.
 - STT GPU not attempted (VRAM headroom ~0.8 GB). Revisit in M6 if 2.2 s STT latency is too slow: options are base.en on CPU, or small.en on CUDA (needs cuBLAS/cuDNN 12 DLLs on Windows).
 - **VRAM is nearly full with the LLM loaded.** STT (faster-whisper) will probably need CPU int8 or a small model. Do not raise num_ctx above 8192 without re-measuring.
@@ -86,5 +98,7 @@
 - [x] M3 mic + STT code + automated checks
 - [x] M3 user voice test (12/12 after Silero VAD)
 - [x] M4 voice to AI
-- [ ] M4 user voice test
-- [ ] M5 TTS
+- [x] M4 user voice test ("working excellent")
+- [x] M5 TTS
+- [ ] M5 user listening test + voice choice
+- [ ] M6 natural conversation
