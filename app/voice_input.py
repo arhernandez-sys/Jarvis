@@ -1,6 +1,7 @@
 """Microphone capture and local speech recognition (faster-whisper).
 
-Audio stays in memory; nothing is written to disk or sent anywhere.
+Speech start/end is detected with the Silero VAD model bundled with faster-whisper,
+run live on 32 ms windows. Audio stays in memory; nothing is written to disk or sent anywhere.
 
 Manual test:  uv run python -m app.voice_input [--list-devices] [--playback] [--file x.wav]
 """
@@ -20,6 +21,7 @@ import numpy as np
 import numpy.typing as npt
 import sounddevice as sd
 from faster_whisper import WhisperModel
+from faster_whisper.vad import get_vad_model
 
 from app.config import Settings
 
@@ -27,13 +29,38 @@ log = logging.getLogger(__name__)
 
 Audio = npt.NDArray[np.float32]
 
-SAMPLE_RATE = 16_000  # what Whisper expects
-BLOCK_S = 0.03
-BLOCK = int(SAMPLE_RATE * BLOCK_S)
+SAMPLE_RATE = 16_000  # what Whisper and Silero expect
+BLOCK = 512  # Silero VAD window size at 16 kHz
+BLOCK_S = BLOCK / SAMPLE_RATE  # 32 ms
 
 
 class VoiceInputError(Exception):
     """Microphone or speech-recognition failure. Message is safe to show the user."""
+
+
+# --- voice activity detection ------------------------------------------------------------
+
+
+class SileroVAD:
+    """Streaming wrapper around faster-whisper's bundled Silero ONNX model (~0.1 ms/window)."""
+
+    _CONTEXT = 64  # samples of the previous window the model expects as left context
+
+    def __init__(self) -> None:
+        self._session = get_vad_model().session
+        self.reset()
+
+    def reset(self) -> None:
+        self._h = np.zeros((1, 1, 128), dtype=np.float32)
+        self._c = np.zeros((1, 1, 128), dtype=np.float32)
+        self._ctx = np.zeros(self._CONTEXT, dtype=np.float32)
+
+    def __call__(self, block: Audio) -> float:
+        """Probability (0-1) that this 512-sample block contains speech."""
+        x = np.concatenate([self._ctx, block])[None, :]
+        out, self._h, self._c = self._session.run(None, {"input": x, "h": self._h, "c": self._c})
+        self._ctx = block[-self._CONTEXT :]
+        return float(np.asarray(out).reshape(-1)[0])
 
 
 # --- endpointing (pure logic, unit-tested) ---------------------------------------------
@@ -48,60 +75,59 @@ class Status(Enum):
 
 @dataclass(frozen=True)
 class EndpointConfig:
-    calibration_s: float = 0.3
-    threshold_ratio: float = 2.5
-    min_threshold: float = 0.01
-    start_blocks: int = 3  # consecutive loud blocks (~90 ms) needed to count as speech
-    end_silence_s: float = 0.8
-    no_speech_timeout_s: float = 5.0
-    max_duration_s: float = 15.0
-    preroll_s: float = 0.3  # audio kept from just before speech was detected
+    start_prob: float = 0.5
+    # Lower bar to *stay* in speech (hysteresis) so trailing-off words don't end the turn.
+    continue_prob: float = 0.35
+    start_blocks: int = 2  # consecutive speech windows (~64 ms) needed to start
+    end_silence_s: float = 1.2
+    no_speech_timeout_s: float = 6.0
+    max_duration_s: float = 20.0
+    preroll_s: float = 0.4  # audio kept from just before speech was detected
 
 
 def rms(block: Audio) -> float:
     return float(np.sqrt(np.mean(np.square(block, dtype=np.float64))))
 
 
-def threshold_from_noise(noise_blocks: list[Audio], cfg: EndpointConfig) -> tuple[float, float]:
-    """Return (noise_floor, speech_threshold) from blocks recorded before the user speaks."""
-    floor = float(np.median([rms(b) for b in noise_blocks])) if noise_blocks else 0.0
-    return floor, max(cfg.min_threshold, floor * cfg.threshold_ratio)
-
-
 @dataclass
 class Endpointer:
-    """Detects the start and end of one utterance from fixed-size audio blocks."""
+    """Detects the start and end of one utterance from per-block speech probabilities."""
 
     cfg: EndpointConfig
-    threshold: float
     _preroll: deque[Audio] = field(init=False)
     _frames: list[Audio] = field(default_factory=list, init=False)
+    _speech_levels: list[float] = field(default_factory=list, init=False)
     _elapsed: float = field(default=0.0, init=False)
-    _loud_run: int = field(default=0, init=False)
+    _run: int = field(default=0, init=False)
     _silence: float = field(default=0.0, init=False)
     _started: bool = field(default=False, init=False)
 
     def __post_init__(self) -> None:
-        self._preroll = deque(maxlen=max(self.cfg.start_blocks, int(self.cfg.preroll_s / BLOCK_S)))
+        self._preroll = deque(
+            maxlen=max(self.cfg.start_blocks, round(self.cfg.preroll_s / BLOCK_S))
+        )
 
-    def feed(self, block: Audio) -> Status:
-        dur = len(block) / SAMPLE_RATE
-        self._elapsed += dur
-        loud = rms(block) > self.threshold
+    def feed(self, block: Audio, speech_prob: float) -> Status:
+        self._elapsed += BLOCK_S
 
         if not self._started:
             self._preroll.append(block)
-            self._loud_run = self._loud_run + 1 if loud else 0
-            if self._loud_run >= self.cfg.start_blocks:
+            self._run = self._run + 1 if speech_prob >= self.cfg.start_prob else 0
+            if self._run >= self.cfg.start_blocks:
                 self._started = True
                 self._frames = list(self._preroll)
+                self._speech_levels.append(rms(block))
                 return Status.SPEAKING
             if self._elapsed >= self.cfg.no_speech_timeout_s:
                 return Status.TIMEOUT
             return Status.WAITING
 
         self._frames.append(block)
-        self._silence = 0.0 if loud else self._silence + dur
+        if speech_prob >= self.cfg.continue_prob:
+            self._silence = 0.0
+            self._speech_levels.append(rms(block))
+        else:
+            self._silence += BLOCK_S
         if self._silence >= self.cfg.end_silence_s or self._elapsed >= self.cfg.max_duration_s:
             return Status.DONE
         return Status.SPEAKING
@@ -109,7 +135,14 @@ class Endpointer:
     def audio(self) -> Audio:
         if not self._frames:
             return np.zeros(0, dtype=np.float32)
-        return np.concatenate(self._frames).astype(np.float32, copy=False)
+        # Trim most of the trailing silence; keep 0.2 s so the last word isn't clipped.
+        keep = len(self._frames) - max(0, round((self._silence - 0.2) / BLOCK_S))
+        return np.concatenate(self._frames[:keep]).astype(np.float32, copy=False)
+
+    @property
+    def speech_level(self) -> float:
+        """Median RMS of speech blocks; useful to spot a mic gain that is too low."""
+        return float(np.median(self._speech_levels)) if self._speech_levels else 0.0
 
 
 # --- devices ----------------------------------------------------------------------------
@@ -156,8 +189,7 @@ def describe_devices() -> str:
 @dataclass(frozen=True)
 class Recording:
     audio: Audio
-    noise_floor: float
-    threshold: float
+    speech_level: float
 
     @property
     def duration_s(self) -> float:
@@ -168,12 +200,12 @@ class Microphone:
     def __init__(self, device_name: str, cfg: EndpointConfig | None = None) -> None:
         self.cfg = cfg or EndpointConfig()
         self.device, self._extra = find_device(device_name, "input")
+        self._vad = SileroVAD()
 
     def record_utterance(self, on_listening: Callable[[], None] | None = None) -> Recording | None:
-        """Calibrate on background noise, then record until the speaker pauses.
-
-        Returns None if nobody spoke before the timeout.
-        """
+        """Record until the speaker pauses. Returns None if nobody spoke before the timeout."""
+        self._vad.reset()
+        ep = Endpointer(self.cfg)
         try:
             with sd.InputStream(
                 samplerate=SAMPLE_RATE,
@@ -183,18 +215,15 @@ class Microphone:
                 device=self.device,
                 extra_settings=self._extra,
             ) as stream:
-                n_cal = max(1, int(self.cfg.calibration_s / BLOCK_S))
-                noise = [self._read(stream) for _ in range(n_cal)]
-                floor, threshold = threshold_from_noise(noise, self.cfg)
                 if on_listening:
                     on_listening()
-                ep = Endpointer(self.cfg, threshold)
                 while True:
-                    status = ep.feed(self._read(stream))
+                    block = self._read(stream)
+                    status = ep.feed(block, self._vad(block))
                     if status is Status.TIMEOUT:
                         return None
                     if status is Status.DONE:
-                        return Recording(ep.audio(), floor, threshold)
+                        return Recording(ep.audio(), ep.speech_level)
         except sd.PortAudioError as exc:
             log.warning("microphone error: %s", exc)
             raise VoiceInputError(
@@ -263,9 +292,12 @@ def transcriber_from_settings(settings: Settings) -> Transcriber:
 
 
 def microphone_from_settings(settings: Settings) -> Microphone:
-    return Microphone(
-        settings.input_device, EndpointConfig(threshold_ratio=settings.vad_threshold_ratio)
+    cfg = EndpointConfig(
+        start_prob=settings.vad_threshold,
+        continue_prob=min(settings.vad_threshold, 0.35),
+        end_silence_s=settings.end_silence_s,
     )
+    return Microphone(settings.input_device, cfg)
 
 
 # --- manual test CLI --------------------------------------------------------------------
@@ -296,10 +328,13 @@ def _cli() -> int:
     except VoiceInputError as exc:
         print(f"[error] {exc}")
         return 1
-    print(f"Mic device index: {mic.device} (None = Windows default). Ctrl+C to quit.")
+    print(
+        f"Mic device index: {mic.device} (None = Windows default). "
+        f"VAD start={mic.cfg.start_prob} end_silence={mic.cfg.end_silence_s}s. Ctrl+C to quit."
+    )
     while True:
         try:
-            input("\nPress Enter, wait for 'Listening...', then speak. ")
+            input("\nPress Enter, then speak. ")
             rec = mic.record_utterance(lambda: print("Listening...", flush=True))
         except (KeyboardInterrupt, EOFError):
             print()
@@ -310,10 +345,10 @@ def _cli() -> int:
         if rec is None:
             print("[no speech detected]")
             continue
-        print(
-            f"Recorded {rec.duration_s:.1f}s (noise floor {rec.noise_floor:.4f}, "
-            f"threshold {rec.threshold:.4f})"
+        quiet = (
+            "  <- low; raise mic level in Windows Sound settings" if rec.speech_level < 0.02 else ""
         )
+        print(f"Recorded {rec.duration_s:.1f}s (speech level {rec.speech_level:.3f}){quiet}")
         if args.playback:
             print("Playing back...")
             play(rec.audio)

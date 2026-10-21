@@ -50,8 +50,10 @@ class Settings:
     stt_hotwords: str = "Jarvis, Cane Pay, Belize"
     # Substring of the input device name; empty string means the Windows default.
     input_device: str = "Realtek"
-    # Speech must be this many times louder than the measured background noise.
-    vad_threshold_ratio: float = 2.5
+    # Silero VAD speech probability needed to start recording (0-1). Lower = more sensitive.
+    vad_threshold: float = 0.5
+    # Pause length that ends an utterance. Raise it if Jarvis cuts you off mid-sentence.
+    end_silence_s: float = 1.2
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -67,7 +69,6 @@ class Settings:
             stt_compute_type=os.environ.get("JARVIS_STT_COMPUTE_TYPE", defaults.stt_compute_type),
             stt_hotwords=os.environ.get("JARVIS_STT_HOTWORDS", defaults.stt_hotwords),
             input_device=os.environ.get("JARVIS_INPUT_DEVICE", defaults.input_device),
-            vad_threshold_ratio=_env_float(
-                "JARVIS_VAD_THRESHOLD_RATIO", defaults.vad_threshold_ratio
-            ),
+            vad_threshold=_env_float("JARVIS_VAD_THRESHOLD", defaults.vad_threshold),
+            end_silence_s=_env_float("JARVIS_END_SILENCE_S", defaults.end_silence_s),
         )

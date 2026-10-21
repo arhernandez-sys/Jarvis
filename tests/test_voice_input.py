@@ -2,59 +2,78 @@ import numpy as np
 import pytest
 
 from app import voice_input as vi
-from app.voice_input import BLOCK, EndpointConfig, Endpointer, Status, threshold_from_noise
+from app.voice_input import BLOCK, BLOCK_S, EndpointConfig, Endpointer, Status
 
 CFG = EndpointConfig(
-    start_blocks=3, end_silence_s=0.3, no_speech_timeout_s=1.0, max_duration_s=2.0, preroll_s=0.09
+    start_prob=0.5,
+    continue_prob=0.35,
+    start_blocks=2,
+    end_silence_s=0.3,
+    no_speech_timeout_s=1.0,
+    max_duration_s=2.0,
+    preroll_s=0.4,
 )
-THRESHOLD = 0.05
+SPEECH, SILENCE = 0.2, 0.0  # sample values marking speech vs silence blocks
 
 
 def block(level: float) -> vi.Audio:
     return np.full(BLOCK, level, dtype=np.float32)
 
 
-def feed_all(ep: Endpointer, levels: list[float]) -> Status:
+def feed_all(ep: Endpointer, steps: list[tuple[float, float]]) -> Status:
+    """steps: (sample level, speech probability) per block."""
     status = Status.WAITING
-    for lvl in levels:
-        status = ep.feed(block(lvl))
+    for level, prob in steps:
+        status = ep.feed(block(level), prob)
         if status in (Status.DONE, Status.TIMEOUT):
             break
     return status
 
 
-def test_detects_utterance_and_ends_after_silence() -> None:
-    ep = Endpointer(CFG, THRESHOLD)
-    status = feed_all(ep, [0.0] * 5 + [0.2] * 20 + [0.0] * 20)
-    assert status is Status.DONE
-    # 20 speech blocks + ~10 silence blocks (0.3 s); quiet lead-in before preroll is dropped
-    n_blocks = len(ep.audio()) // BLOCK
-    assert 28 <= n_blocks <= 32
-    assert ep.audio()[0] == pytest.approx(0.2)
+def test_detects_utterance_and_keeps_all_speech() -> None:
+    ep = Endpointer(CFG)
+    steps = [(SILENCE, 0.0)] * 5 + [(SPEECH, 0.9)] * 20 + [(SILENCE, 0.0)] * 50
+    assert feed_all(ep, steps) is Status.DONE
+    blocks = ep.audio().reshape(-1, BLOCK)[:, 0]
+    assert int(np.sum(blocks == SPEECH)) == 20  # nothing clipped at the start (preroll)
+    trailing = len(blocks) - int(np.max(np.nonzero(blocks == SPEECH))) - 1
+    assert trailing * BLOCK_S <= 0.25  # trailing silence trimmed to ~0.2 s
 
 
-def test_short_click_does_not_trigger() -> None:
-    ep = Endpointer(CFG, THRESHOLD)
-    assert feed_all(ep, [0.2, 0.2] + [0.0] * 40) is Status.TIMEOUT
+def test_hysteresis_keeps_quieter_speech() -> None:
+    ep = Endpointer(CFG)
+    # Starts confidently, then trails off to 0.4 (below start, above continue threshold).
+    steps = [(SPEECH, 0.9)] * 5 + [(SPEECH, 0.4)] * 20
+    assert feed_all(ep, steps) is Status.SPEAKING
+
+
+def test_single_blip_does_not_trigger() -> None:
+    ep = Endpointer(CFG)
+    assert feed_all(ep, [(SPEECH, 0.9)] + [(SILENCE, 0.0)] * 60) is Status.TIMEOUT
     assert len(ep.audio()) == 0
 
 
 def test_timeout_when_nobody_speaks() -> None:
-    assert feed_all(Endpointer(CFG, THRESHOLD), [0.0] * 100) is Status.TIMEOUT
+    assert feed_all(Endpointer(CFG), [(SILENCE, 0.1)] * 100) is Status.TIMEOUT
 
 
 def test_continuous_speech_stops_at_max_duration() -> None:
-    ep = Endpointer(CFG, THRESHOLD)
-    assert feed_all(ep, [0.2] * 200) is Status.DONE
+    ep = Endpointer(CFG)
+    assert feed_all(ep, [(SPEECH, 0.9)] * 500) is Status.DONE
     assert len(ep.audio()) / vi.SAMPLE_RATE <= CFG.max_duration_s + 0.1
 
 
-def test_threshold_scales_with_noise_but_has_minimum() -> None:
-    floor, thr = threshold_from_noise([block(0.04)] * 5, EndpointConfig(threshold_ratio=2.5))
-    assert floor == pytest.approx(0.04)
-    assert thr == pytest.approx(0.1)
-    _, thr_quiet = threshold_from_noise([block(0.0)] * 5, EndpointConfig(min_threshold=0.01))
-    assert thr_quiet == pytest.approx(0.01)
+def test_speech_level_reports_median_rms() -> None:
+    ep = Endpointer(CFG)
+    feed_all(ep, [(SPEECH, 0.9)] * 10 + [(SILENCE, 0.0)] * 20)
+    assert ep.speech_level == pytest.approx(SPEECH, rel=1e-3)
+
+
+def test_silero_vad_rejects_noise() -> None:
+    vad = vi.SileroVAD()
+    noise = np.random.default_rng(0).normal(0, 0.02, BLOCK * 60).astype(np.float32)
+    probs = [vad(noise[i : i + BLOCK]) for i in range(0, len(noise), BLOCK)]
+    assert max(probs) < 0.5
 
 
 FAKE_APIS = [{"name": "MME"}, {"name": "Windows WASAPI"}]

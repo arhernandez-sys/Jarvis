@@ -4,10 +4,10 @@
 > Update this file at the end of every step.
 
 ## Current milestone
-**Milestone 3 (mic + STT): code DONE and automated checks pass (2026-10-20). Awaiting the user's real-voice test.**
+**Milestone 3 (mic + STT): v2 endpointing (Silero VAD) done. Awaiting the user's re-test.** First user test with energy VAD: 8/12 good (cut off too soon or didn't hear).
 
 ## Next action
-1. User runs `uv run python -m app.voice_input --playback`, speaks several phrases, and reports the transcripts plus noise floor/threshold lines. If speech isn't detected, lower `JARVIS_VAD_THRESHOLD_RATIO` (default 2.5). If noise triggers it, raise the ratio.
+1. User re-runs `uv run python -m app.voice_input --playback` (12 tries) and reports the success count plus `speech level` values. Tuning: `JARVIS_END_SILENCE_S` (cut off: raise to 1.5), `JARVIS_VAD_THRESHOLD` (not heard: lower to 0.35). A speech level <0.02 means raise the mic gain in Windows.
 2. Milestone 4: wire Microphone + Transcriber into app/main.py (push-to-talk: Enter to speak, typed input still allowed), show the transcript, send it to Brain.
 
 ## Verified environment (2026-10-20, via automated diagnostics)
@@ -52,7 +52,9 @@
 - Mic: WASAPI "Microphone (Realtek(R) Audio)" (index 23) with `auto_convert=True`, so Windows resamples 48 kHz to 16 kHz mono. MME index 1 also works. Steam virtual devices are ignored because the device is selected by the "Realtek" substring.
 - Headset output = Windows default "Realtek HD Audio 2nd output" (index 4).
 - STT bench on CPU int8 (5.9 s clip): base.en 0.72 s, small.en 2.2–2.5 s, both accurate. **Default small.en** for accuracy. `hotwords="Jarvis, Cane Pay, Belize"` fixed "Cane Pay" spelling.
-- Endpointing: calibrates the noise floor for 0.3 s, then threshold = max(0.01, 2.5×floor). Speech starts after 3 loud 30 ms blocks, ends after 0.8 s of silence, 5 s no-speech timeout, 15 s max. Audio stays in memory only (never written to disk).
+- Endpointing v1 (energy threshold + 0.3 s calibration) scored 8/12 with the user's voice: cut-offs plus missed starts (likely the user speaking during calibration, plus a 0.8 s end-silence that was too short).
+- **Endpointing v2:** streaming **Silero VAD v6** (bundled in faster-whisper, `get_vad_model().session`, 512-sample windows + 64-sample context, carried h/c state, ~0.12 ms/window). Starts at p≥0.5 for 2 windows, continues while p≥0.35 (hysteresis), ends after 1.2 s of silence, 0.4 s preroll, 6 s no-speech timeout, 20 s max. No calibration, so it listens immediately. Trailing silence is trimmed to 0.2 s. Audio is in memory only.
+- v2 checks: pytest 20 passed, ruff/mypy clean; ambient test gives no false triggers (v1 false-triggered once).
 - Checks: pytest 18 passed; ruff check/format clean; mypy strict clean.
 - Ambient smoke test: floor 0.0087; no-speech timeout and the "nothing recognized" paths behave correctly.
 - HF model cache: `~/.cache/huggingface/hub` (no symlinks on Windows, harmless warning; set `HF_HUB_DISABLE_SYMLINKS_WARNING=1`).

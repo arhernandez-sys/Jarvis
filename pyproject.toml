@@ -37,5 +37,5 @@ packages = ["app"]
 testpaths = ["tests"]
 
 [[tool.mypy.overrides]]
-module = ["sounddevice", "faster_whisper"]
+module = ["sounddevice", "faster_whisper", "faster_whisper.*"]
 ignore_missing_imports = true
