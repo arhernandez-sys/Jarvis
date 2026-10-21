@@ -4,11 +4,11 @@
 > Update this file at the end of every step.
 
 ## Current milestone
-**Milestone 5 (spoken replies): DONE and verified by automated and live tests (2026-10-20). Awaiting the user's listening test and voice choice.** This is the first complete voice loop.
+**Milestone 6 (natural conversation): DONE and verified by automated and live tests (2026-10-21). Awaiting the user's test.**
 
 ## Next action
-1. User: `uv run python -m app.voice_output --voices` (pick a voice), then `uv run python -m app.main` for a full spoken conversation. Report the chosen voice/speed and how the response delay feels.
-2. Milestone 6: natural conversation. Main goal is to cut the ~4.7 s speech-end-to-audio latency: stream LLM sentences into TTS, try a shorter end-silence (~0.8 s with Silero), base.en vs small.en (or STT on GPU), clear state indicators (idle/listening/thinking/speaking), interruption, and spoken-length tuning.
+1. User runs `uv run python -m app.main`: check responsiveness, then press Enter while Jarvis is talking (should stop and listen immediately) and Esc (stops only). Confirm base.en recognizes their voice as well as small.en did. If not, set `JARVIS_STT_MODEL=small.en`. Optional: `JARVIS_END_SILENCE_S=1.0` saves 0.2 s per turn if it doesn't cut them off.
+2. Milestone 7: wake word ("Jarvis") with openWakeWord (ONNX). Check maintenance, Windows/py3.12 support, and whether a pretrained "hey jarvis" model exists. Keep push-to-talk as the fallback. Idle CPU use, false activations, no ambient audio stored. Explain privacy.
 
 ## Verified environment (2026-10-20, via automated diagnostics)
 | Item | Result |
@@ -79,8 +79,20 @@
 - VRAM with LLM loaded: 7.33/8.19 GB (TTS and STT on CPU).
 - Checks: pytest 31 passed; ruff and mypy clean.
 
+## Milestone 6 results (verified)
+- STT bench (5 SAPI phrases + noise, CPU int8): small.en default threads 3.10 s/clip; small.en 8 threads + without_timestamps 2.27 s; distil-small.en 1.91 s (WER 6.9%, misheard "Cane Pay"); **base.en 8 threads + without_timestamps 0.69 s**, same accuracy as small.en. **Default is now base.en** (revert: `JARVIS_STT_MODEL=small.en`).
+- Whisper loads with `local_files_only=True` first, so there are **no Hugging Face network calls at startup** (previously it hit huggingface.co on every load). It downloads only if the model isn't cached. Load takes 1.27 s.
+- Streaming speech: `app/speech_text.py` (clean_for_speech, split_sentences, SentenceBuffer, sentences_from_chunks; abbreviation- and decimal-safe). `Speaker.say_stream()` speaks sentences as the LLM produces them, and stopping speech also stops pulling tokens (generation stops).
+- Interruption: `KeyWatcher` (msvcrt, Windows console only) during a turn: **Enter** stops speech and starts listening immediately, **Esc** only stops. Ctrl+C still cancels.
+- States shown: Listening... / Transcribing... / Thinking... / reply text.
+- Whisper hallucination filter: drops a transcript that is *entirely* "you", "thank you", "thanks for watching", "um", etc.
+- `max_reply_tokens=300` (num_predict) caps monologues.
+- Measured: STT 0.66-0.88 s, LLM first token 0.26-0.44 s, first audio 1.17-1.60 s after the transcript. **Speech end to first audio is about 3.3 s (was 4.7 s).** The remainder: 1.2 s end-silence + first-sentence TTS.
+- Tooling gotcha: the Write tool turns backslash-u unicode escapes in file content into literal characters. In source, use the N{NAME} escape form or double backslashes.
+- Checks: pytest 44 passed; ruff and mypy clean.
+
 ## Known issues / watch list
-- Latency ~4.7 s per voice turn. M6 target is under 2.5 s.
+- Latency ~3.3 s per voice turn. Further options: end_silence 1.0 s (-0.2 s), first-clause TTS chunking (-0.3 s), STT on GPU (not needed now).
 - Model sometimes makes soft offers it can't fulfil ("look up the current time instead?"). Real fix in M8: actions are claimed only via tool results.
 - STT GPU not attempted (VRAM headroom ~0.8 GB). Revisit in M6 if 2.2 s STT latency is too slow: options are base.en on CPU, or small.en on CUDA (needs cuBLAS/cuDNN 12 DLLs on Windows).
 - **VRAM is nearly full with the LLM loaded.** STT (faster-whisper) will probably need CPU int8 or a small model. Do not raise num_ctx above 8192 without re-measuring.
@@ -100,5 +112,7 @@
 - [x] M4 voice to AI
 - [x] M4 user voice test ("working excellent")
 - [x] M5 TTS
-- [ ] M5 user listening test + voice choice
-- [ ] M6 natural conversation
+- [x] M5 user listening test ("speech is clear and good"; kept bm_george @1.0)
+- [x] M6 natural conversation
+- [ ] M6 user test
+- [ ] M7 wake word
