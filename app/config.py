@@ -39,12 +39,17 @@ class Settings:
     keep_alive: str = "30m"
     # 0.4 rather than 0.6: fewer invented capabilities in testing, still natural phrasing.
     temperature: float = 0.4
+    # Hard cap on reply length (tokens) so a spoken answer can't turn into a monologue.
+    max_reply_tokens: int = 300
     # Number of user/assistant exchanges kept in the prompt (system prompt is always kept).
     max_history_turns: int = 20
     log_dir: Path = PROJECT_ROOT / "logs"
 
     # Speech recognition. CPU int8 by default: the LLM leaves only ~0.8 GB VRAM free.
-    stt_model: str = "small.en"
+    # base.en measured 0.69 s/clip vs small.en 2.27 s with equal accuracy on test phrases;
+    # set JARVIS_STT_MODEL=small.en if recognition of your voice gets worse.
+    stt_model: str = "base.en"
+    stt_cpu_threads: int = 8  # physical cores on the 3700X
     stt_device: str = "cpu"
     stt_compute_type: str = "int8"
     # Words Whisper should be biased toward (names it would otherwise mishear).
@@ -72,11 +77,13 @@ class Settings:
             model=os.environ.get("JARVIS_MODEL", defaults.model),
             num_ctx=_env_int("JARVIS_NUM_CTX", defaults.num_ctx),
             keep_alive=os.environ.get("JARVIS_KEEP_ALIVE", defaults.keep_alive),
+            max_reply_tokens=_env_int("JARVIS_MAX_REPLY_TOKENS", defaults.max_reply_tokens),
             max_history_turns=_env_int("JARVIS_MAX_HISTORY_TURNS", defaults.max_history_turns),
             stt_model=os.environ.get("JARVIS_STT_MODEL", defaults.stt_model),
             stt_device=os.environ.get("JARVIS_STT_DEVICE", defaults.stt_device),
             stt_compute_type=os.environ.get("JARVIS_STT_COMPUTE_TYPE", defaults.stt_compute_type),
             stt_hotwords=os.environ.get("JARVIS_STT_HOTWORDS", defaults.stt_hotwords),
+            stt_cpu_threads=_env_int("JARVIS_STT_CPU_THREADS", defaults.stt_cpu_threads),
             input_device=os.environ.get("JARVIS_INPUT_DEVICE", defaults.input_device),
             vad_threshold=_env_float("JARVIS_VAD_THRESHOLD", defaults.vad_threshold),
             end_silence_s=_env_float("JARVIS_END_SILENCE_S", defaults.end_silence_s),

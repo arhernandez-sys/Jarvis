@@ -74,3 +74,13 @@ def test_silero_vad_rejects_noise() -> None:
     noise = np.random.default_rng(0).normal(0, 0.02, BLOCK * 60).astype(np.float32)
     probs = [vad(noise[i : i + BLOCK]) for i in range(0, len(noise), BLOCK)]
     assert max(probs) < 0.5
+
+
+@pytest.mark.parametrize("text", ["you", "Thank you.", "Thanks for watching!", " Um. "])
+def test_common_whisper_hallucinations_are_detected(text: str) -> None:
+    assert vi.is_hallucination(text)
+
+
+@pytest.mark.parametrize("text", ["Thank you, Jarvis, open the browser.", "Okay, run the tests."])
+def test_real_requests_are_not_hallucinations(text: str) -> None:
+    assert not vi.is_hallucination(text)

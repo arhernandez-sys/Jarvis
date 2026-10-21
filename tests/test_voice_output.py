@@ -2,7 +2,8 @@ from pathlib import Path
 
 import pytest
 
-from app.voice_output import Speaker, VoiceOutputError, clean_for_speech, split_sentences
+from app.speech_text import clean_for_speech, split_sentences
+from app.voice_output import Speaker, VoiceOutputError
 
 
 def test_clean_strips_markdown_links_and_emoji() -> None:

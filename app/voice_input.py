@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import re
 import time
 from collections import deque
 from collections.abc import Callable
@@ -223,17 +224,57 @@ class Transcript:
     elapsed_s: float
 
 
+# Phrases Whisper is known to invent from noise or breaths (it was trained on subtitles).
+# Only dropped when they are the *entire* transcript.
+_HALLUCINATIONS = {
+    "you",
+    "thank you",
+    "thanks",
+    "thank you very much",
+    "thanks for watching",
+    "thank you for watching",
+    "bye",
+    "okay",
+    "so",
+    "uh",
+    "um",
+    "hmm",
+}
+
+
+def is_hallucination(text: str) -> bool:
+    normalized = re.sub(r"[^a-z ]", "", text.lower()).strip()
+    return normalized in _HALLUCINATIONS
+
+
+def _load_whisper(model: str, device: str, compute_type: str, cpu_threads: int) -> WhisperModel:
+    """Load from the local cache without contacting Hugging Face; download only if missing."""
+    kwargs = {"device": device, "compute_type": compute_type, "cpu_threads": cpu_threads}
+    try:
+        return WhisperModel(model, local_files_only=True, **kwargs)
+    except Exception:  # not cached yet (huggingface_hub raises several error types)
+        log.info("whisper model %s not cached; downloading", model)
+        return WhisperModel(model, **kwargs)
+
+
 class Transcriber:
-    def __init__(self, model: str, device: str, compute_type: str, hotwords: str = "") -> None:
+    def __init__(
+        self,
+        model: str,
+        device: str,
+        compute_type: str,
+        hotwords: str = "",
+        cpu_threads: int = 8,
+    ) -> None:
         self.hotwords = hotwords or None
         try:
-            self._model = WhisperModel(model, device=device, compute_type=compute_type)
+            self._model = _load_whisper(model, device, compute_type, cpu_threads)
             self.device = device
         except (RuntimeError, ValueError) as exc:
             if device == "cpu":
                 raise VoiceInputError(f"Could not load Whisper model {model!r}: {exc}") from exc
             log.warning("whisper on %s failed (%s); falling back to CPU", device, exc)
-            self._model = WhisperModel(model, device="cpu", compute_type="int8")
+            self._model = _load_whisper(model, "cpu", "int8", cpu_threads)
             self.device = "cpu"
 
     def transcribe(self, audio: Audio | str) -> Transcript:
@@ -244,15 +285,23 @@ class Transcriber:
             beam_size=1,
             vad_filter=True,  # drops non-speech so Whisper doesn't hallucinate on silence
             condition_on_previous_text=False,
+            without_timestamps=True,  # ~25% faster; we don't use timestamps
             hotwords=self.hotwords,
         )
         text = " ".join(s.text.strip() for s in segments if s.no_speech_prob < 0.6).strip()
+        if is_hallucination(text):
+            log.info("dropped likely hallucinated transcript")
+            text = ""
         return Transcript(text, float(info.duration), time.perf_counter() - t0)
 
 
 def transcriber_from_settings(settings: Settings) -> Transcriber:
     return Transcriber(
-        settings.stt_model, settings.stt_device, settings.stt_compute_type, settings.stt_hotwords
+        settings.stt_model,
+        settings.stt_device,
+        settings.stt_compute_type,
+        settings.stt_hotwords,
+        settings.stt_cpu_threads,
     )
 
 

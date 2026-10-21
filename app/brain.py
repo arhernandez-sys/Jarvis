@@ -61,6 +61,7 @@ class Brain:
                 options={
                     "num_ctx": self._settings.num_ctx,
                     "temperature": self._settings.temperature,
+                    "num_predict": self._settings.max_reply_tokens,
                 },
                 keep_alive=self._settings.keep_alive,
             )

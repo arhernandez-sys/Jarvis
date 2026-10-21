@@ -8,26 +8,34 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
+from types import TracebackType
+from typing import Protocol
 
 from app.brain import Brain, BrainError
 from app.config import Settings
 from app.conversation import Conversation
+from app.speech_text import sentences_from_chunks
 
 HELP = (
-    "Press Enter on an empty line to speak, or type a message. Ctrl+C while Jarvis is "
-    "talking stops the speech. Commands: /reset (forget this session), /help, /exit."
+    "Press Enter on an empty line to speak, or type a message. While Jarvis is talking: "
+    "Enter interrupts and listens, Esc just stops it. Commands: /reset, /help, /exit."
 )
 TEXT_HELP = "Type a message. Commands: /reset, /help, /exit. Ctrl+C also exits."
 EXIT_COMMANDS = {"/exit", "/quit", "exit", "quit"}
+BOM = "\N{ZERO WIDTH NO-BREAK SPACE}"  # PowerShell prepends this to piped input
 
 # Returns the recognized text, or None if nothing usable was heard.
 Listener = Callable[[], str | None]
-# Speaks text aloud, blocking until done.
-Speak = Callable[[str], None]
 
 log = logging.getLogger("jarvis")
+
+
+class SpeechOut(Protocol):
+    def say_stream(self, sentences: Iterable[str]) -> bool: ...
+    def stop(self) -> None: ...
 
 
 def setup_logging(settings: Settings) -> None:
@@ -42,28 +50,89 @@ def setup_logging(settings: Settings) -> None:
     logging.getLogger("faster_whisper").setLevel(logging.WARNING)
 
 
-def chat_once(brain: Brain, conversation: Conversation, text: str) -> str | None:
-    """Send one user message and stream the reply. Returns the reply, or None on failure."""
+def status(text: str) -> None:
+    """Show a transient state line (overwritten by whatever prints next)."""
+    print(f"\r{text:<24}", end="\r", flush=True)
+
+
+class KeyWatcher:
+    """While active, Enter or Esc stops speech (Windows console only; no-op otherwise).
+
+    Enter also requests a new voice turn, so the user can cut Jarvis off and talk.
+    """
+
+    def __init__(self, speech: SpeechOut | None) -> None:
+        self._speech = speech
+        self._done = threading.Event()
+        self.listen_requested = False
+        self._thread: threading.Thread | None = None
+
+    def __enter__(self) -> KeyWatcher:
+        if self._speech and sys.platform == "win32" and sys.stdin.isatty():
+            self._thread = threading.Thread(target=self._run, daemon=True)
+            self._thread.start()
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        self._done.set()
+        if self._thread:
+            self._thread.join(timeout=0.5)
+
+    def _run(self) -> None:
+        import msvcrt
+
+        while not self._done.is_set():
+            if msvcrt.kbhit():
+                key = msvcrt.getwch()
+                if key in ("\r", "\n", "\x1b") and self._speech:
+                    self.listen_requested = key != "\x1b"
+                    self._speech.stop()
+                    return
+            time.sleep(0.03)
+
+
+def respond(
+    brain: Brain, conversation: Conversation, text: str, speech: SpeechOut | None = None
+) -> str | None:
+    """Stream the reply to text, printing it and speaking each sentence as it completes.
+
+    Returns the reply (possibly partial if interrupted), or None if the model call failed.
+    """
     conversation.add_user(text)
-    print("Jarvis: ", end="", flush=True)
     parts: list[str] = []
     t0 = time.perf_counter()
-    first_token_s: float | None = None
-    try:
-        for chunk in brain.stream_reply(conversation):
-            if first_token_s is None:
-                first_token_s = time.perf_counter() - t0
+
+    def chunks() -> Iterator[str]:
+        status("Thinking...")
+        for i, chunk in enumerate(brain.stream_reply(conversation)):
+            if i == 0:
+                log.info("reply first_token=%.2fs", time.perf_counter() - t0)
+                print(f"\r{'':<24}\rJarvis: ", end="", flush=True)
             parts.append(chunk)
             print(chunk, end="", flush=True)
+            yield chunk
+
+    try:
+        if speech:
+            if not speech.say_stream(sentences_from_chunks(chunks())):
+                print(" [stopped]", end="")
+        else:
+            for _ in chunks():
+                pass
     except BrainError as exc:
         print(f"\n[error] {exc}")
         conversation.discard_last_user()
         return None
     except KeyboardInterrupt:
-        print("\n[interrupted]")
+        print(" [interrupted]", end="")
+    except Exception as exc:  # speech failure must not lose the text reply
+        print(f"\n[speech error] {exc}")
     print()
-    if first_token_s is not None:
-        log.info("reply first_token=%.2fs total=%.2fs", first_token_s, time.perf_counter() - t0)
     reply = "".join(parts).strip()
     if reply:
         conversation.add_assistant(reply)
@@ -72,23 +141,15 @@ def chat_once(brain: Brain, conversation: Conversation, text: str) -> str | None
     return reply
 
 
-def respond(brain: Brain, conversation: Conversation, text: str, speak: Speak | None) -> str | None:
-    """Get the reply to text and, if speech output is enabled, say it aloud."""
-    reply = chat_once(brain, conversation, text)
-    if reply and speak:
-        speak(reply)
-    return reply
-
-
 def voice_turn(
-    listen: Listener, brain: Brain, conversation: Conversation, speak: Speak | None = None
+    listen: Listener, brain: Brain, conversation: Conversation, speech: SpeechOut | None = None
 ) -> str | None:
     """One push-to-talk turn. Returns the reply, or None if nothing was sent to the model."""
     text = listen()
     if not text:
         return None
     print(f"You (voice): {text}")
-    return respond(brain, conversation, text, speak)
+    return respond(brain, conversation, text, speech)
 
 
 def build_listener(settings: Settings) -> Listener:
@@ -102,16 +163,15 @@ def build_listener(settings: Settings) -> Listener:
 
     def listen() -> str | None:
         try:
-            rec = mic.record_utterance(lambda: print("Listening...", flush=True))
+            rec = mic.record_utterance(lambda: status("Listening..."))
         except VoiceInputError as exc:
             print(f"[mic error] {exc}")
             return None
         if rec is None:
             print("[didn't hear anything]")
             return None
-        print("Transcribing...", end="\r", flush=True)
+        status("Transcribing...")
         t = stt.transcribe(rec.audio)
-        print(f"[heard {t.audio_s:.1f}s, transcribed in {t.elapsed_s:.1f}s]")
         log.info("stt audio=%.1fs elapsed=%.2fs", t.audio_s, t.elapsed_s)
         if not t.text:
             print("[couldn't make out any words, please try again]")
@@ -121,22 +181,14 @@ def build_listener(settings: Settings) -> Listener:
     return listen
 
 
-def build_speaker(settings: Settings) -> Speak:
+def build_speech(settings: Settings) -> SpeechOut:
     """Load Kokoro TTS. Raises VoiceOutputError if speech output isn't usable."""
-    from app.voice_output import VoiceOutputError, speaker_from_settings
+    from app.voice_output import speaker_from_settings
 
     print(f"Loading voice ({settings.tts_voice})...")
     speaker = speaker_from_settings(settings)
     speaker.synthesize("Ready.")  # first ONNX run is ~2x slower; pay that cost at startup
-
-    def speak(text: str) -> None:
-        try:
-            if not speaker.say(text):
-                print("[speech stopped]")
-        except VoiceOutputError as exc:
-            print(f"[speech error] {exc}")
-
-    return speak
+    return speaker
 
 
 def run(argv: list[str] | None = None) -> int:
@@ -165,41 +217,36 @@ def run(argv: list[str] | None = None) -> int:
         except Exception as exc:
             print(f"[warning] Voice input unavailable ({exc}). Continuing with typed input.")
             log.warning("voice input unavailable: %s", type(exc).__name__)
-    speak: Speak | None = None
+    speech: SpeechOut | None = None
     if not args.mute:
         try:
-            speak = build_speaker(settings)
+            speech = build_speech(settings)
         except Exception as exc:
             print(f"[warning] Voice output unavailable ({exc}). Replies will be text only.")
             log.warning("voice output unavailable: %s", type(exc).__name__)
 
     conversation = Conversation(max_turns=settings.max_history_turns)
     log.info(
-        "session started model=%s num_ctx=%s voice_in=%s voice_out=%s",
+        "session started model=%s stt=%s voice_in=%s voice_out=%s",
         settings.model,
-        settings.num_ctx,
+        settings.stt_model,
         listen is not None,
-        speak is not None,
+        speech is not None,
     )
     print(f"\nJARVIS online ({settings.model}). {HELP if listen else TEXT_HELP}\n")
 
+    listen_now = False  # set when the user interrupted speech with Enter
     while True:
-        try:
-            # Strip a byte-order mark too: PowerShell prepends one to piped input.
-            text = input("You: ").strip().lstrip("﻿").strip()
-        except (KeyboardInterrupt, EOFError):
-            print()
-            break
+        if listen_now and listen:
+            text = ""
+        else:
+            try:
+                text = input("You: ").strip().lstrip(BOM).strip()
+            except (KeyboardInterrupt, EOFError):
+                print()
+                break
+        listen_now = False
         lowered = text.lower()
-        if not text:
-            if listen:
-                try:
-                    # Push-to-talk: the mic only opens after speech output has finished,
-                    # so Jarvis never transcribes its own voice.
-                    voice_turn(listen, brain, conversation, speak)
-                except KeyboardInterrupt:
-                    print("\n[cancelled]")
-            continue
         if lowered in EXIT_COMMANDS:
             break
         if lowered == "/help":
@@ -209,11 +256,26 @@ def run(argv: list[str] | None = None) -> int:
             conversation.reset()
             print("[session history cleared]")
             continue
-        respond(brain, conversation, text, speak)
+        if not text and not listen:
+            continue
+        # Push-to-talk: the mic only opens after speech output has finished,
+        # so Jarvis never transcribes its own voice.
+        with KeyWatcher(speech) as keys:
+            try:
+                if text:
+                    respond(brain, conversation, text, speech)
+                elif listen:
+                    voice_turn(listen, brain, conversation, speech)
+            except KeyboardInterrupt:
+                print("\n[cancelled]")
+        listen_now = keys.listen_requested
 
     print("Jarvis: Goodbye, sir.")
-    if speak:
-        speak("Goodbye, sir.")
+    if speech:
+        try:
+            speech.say_stream(["Goodbye, sir."])
+        except Exception:
+            log.warning("goodbye speech failed")
     log.info("session ended turns=%s", conversation.turn_count)
     return 0
 

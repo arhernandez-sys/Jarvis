@@ -1,7 +1,8 @@
 """Local text-to-speech with Kokoro, played through the selected output device.
 
-Synthesis runs sentence by sentence while the previous sentence plays, so speech starts
-after the first sentence is ready rather than after the whole reply.
+Sentences are synthesized one at a time while the previous one plays. say_stream() accepts
+sentences as they are produced (e.g. straight from the LLM token stream), so speech starts
+as soon as the first sentence is complete rather than after the whole reply.
 
 Manual test:  uv run python -m app.voice_output [--voices] [--say TEXT] [--voice V] [--speed S]
 """
@@ -11,9 +12,9 @@ from __future__ import annotations
 import argparse
 import logging
 import queue
-import re
 import threading
 import time
+from collections.abc import Iterable
 from pathlib import Path
 
 import numpy as np
@@ -23,6 +24,7 @@ from kokoro_onnx import Kokoro
 
 from app.audio_devices import AudioDeviceError, find_device
 from app.config import Settings
+from app.speech_text import clean_for_speech, split_sentences
 
 log = logging.getLogger(__name__)
 
@@ -36,35 +38,6 @@ VOICES_FILE = "voices-v1.0.bin"
 
 class VoiceOutputError(Exception):
     """Speech output failure. Message is safe to show the user."""
-
-
-# --- text preparation (pure logic, unit-tested) -----------------------------------------
-
-_EMOJI = re.compile("[\U0001f300-\U0001faff☀-➿️]")
-_MARKDOWN = re.compile(r"(\*\*|__|`+|^#+\s*|^\s*[-*]\s+|^\s*\d+\.\s+)", re.M)
-_LINK = re.compile(r"\[([^\]]+)\]\([^)]+\)")
-_SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
-
-
-def clean_for_speech(text: str) -> str:
-    """Strip markdown, links and emoji that would otherwise be read out or mispronounced."""
-    text = _LINK.sub(r"\1", text)
-    text = _MARKDOWN.sub("", text)
-    text = _EMOJI.sub("", text)
-    text = text.replace("—", ", ").replace("–", ", ")  # em/en dashes as pauses
-    return re.sub(r"\s+", " ", text).strip()
-
-
-def split_sentences(text: str, min_chars: int = 20) -> list[str]:
-    """Split into sentences, merging very short ones so each synthesis call is worthwhile."""
-    parts = [p.strip() for p in _SENTENCE_END.split(text) if p.strip()]
-    merged: list[str] = []
-    for part in parts:
-        if merged and len(merged[-1]) < min_chars:
-            merged[-1] = f"{merged[-1]} {part}"
-        else:
-            merged.append(part)
-    return merged
 
 
 # --- speaker ----------------------------------------------------------------------------
@@ -105,10 +78,15 @@ class Speaker:
         return audio.astype(np.float32, copy=False)
 
     def say(self, text: str, voice: str | None = None) -> bool:
-        """Speak text and block until done. Ctrl+C stops speech. Returns False if stopped."""
-        sentences = split_sentences(clean_for_speech(text))
-        if not sentences:
-            return True
+        """Speak text and block until done. Returns False if stopped early."""
+        return self.say_stream(split_sentences(text), voice)
+
+    def say_stream(self, sentences: Iterable[str], voice: str | None = None) -> bool:
+        """Speak sentences as they arrive; blocks until done. Returns False if stopped early.
+
+        Ctrl+C stops speech and stops pulling from `sentences` (which also stops an LLM
+        stream feeding it). Exceptions raised by `sentences` stop playback and propagate.
+        """
         self._stop.clear()
         self._error = None
         pending: queue.Queue[Audio | None] = queue.Queue()
@@ -116,24 +94,34 @@ class Speaker:
         t0 = time.perf_counter()
         player.start()
         try:
-            for i, sentence in enumerate(sentences):
+            first = True
+            for sentence in sentences:
                 if self._stop.is_set() or self._error:
                     break
-                pending.put(self.synthesize(sentence, voice))
-                if i == 0:
+                text = clean_for_speech(sentence)
+                if not text:
+                    continue
+                pending.put(self.synthesize(text, voice))
+                if first:
                     log.info("tts first_audio=%.2fs", time.perf_counter() - t0)
+                    first = False
             pending.put(None)
             while player.is_alive():
-                player.join(timeout=0.1)
+                player.join(timeout=0.05)
         except KeyboardInterrupt:
             self.stop()
             player.join(timeout=1)
             return False
+        except BaseException:
+            self.stop()
+            player.join(timeout=1)
+            raise
         if self._error:
             raise VoiceOutputError(f"Audio playback failed: {self._error}") from self._error
         return not self._stop.is_set()
 
     def stop(self) -> None:
+        """Stop speaking now. Safe to call from any thread."""
         self._stop.set()
 
     def _play(self, pending: queue.Queue[Audio | None]) -> None:
@@ -147,7 +135,7 @@ class Speaker:
             ) as stream:
                 while not self._stop.is_set():
                     try:
-                        audio = pending.get(timeout=0.1)
+                        audio = pending.get(timeout=0.05)
                     except queue.Empty:
                         continue
                     if audio is None:
@@ -157,6 +145,7 @@ class Speaker:
                             stream.abort()  # discard buffered audio for an immediate stop
                             return
                         stream.write(audio[start : start + CHUNK].reshape(-1, 1))
+                stream.abort()
         except sd.PortAudioError as exc:
             log.warning("playback error: %s", exc)
             self._error = exc
