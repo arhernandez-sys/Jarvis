@@ -4,7 +4,11 @@ version = "0.1.0"
 description = "Local-first voice assistant"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "av<19",
+    "faster-whisper>=1.2.1",
+    "numpy>=2.5.4",
     "ollama>=0.6.3",
+    "sounddevice>=0.5.6",
 ]
 
 [dependency-groups]
@@ -31,3 +35,7 @@ packages = ["app"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[[tool.mypy.overrides]]
+module = ["sounddevice", "faster_whisper"]
+ignore_missing_imports = true

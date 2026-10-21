@@ -4,11 +4,11 @@
 > Update this file at the end of every step.
 
 ## Current milestone
-**Milestone 2 (Python text chat): DONE (2026-10-20). Awaiting the user's own interactive test before M3.**
+**Milestone 3 (mic + STT): code DONE and automated checks pass (2026-10-20). Awaiting the user's real-voice test.**
 
 ## Next action
-1. User runs `uv run python -m app.main` in the repo and chats for several turns.
-2. Milestone 3: mic + STT. Plan: `sounddevice` for capture (select the Realtek headset mic explicitly, 16 kHz mono), record and play back a sample, then `faster-whisper` (CPU int8 first because VRAM is nearly full; measure GPU later). Verify Python 3.12 wheels for ctranslate2 first.
+1. User runs `uv run python -m app.voice_input --playback`, speaks several phrases, and reports the transcripts plus noise floor/threshold lines. If speech isn't detected, lower `JARVIS_VAD_THRESHOLD_RATIO` (default 2.5). If noise triggers it, raise the ratio.
+2. Milestone 4: wire Microphone + Transcriber into app/main.py (push-to-talk: Enter to speak, typed input still allowed), show the transcript, send it to Brain.
 
 ## Verified environment (2026-10-20, via automated diagnostics)
 | Item | Result |
@@ -47,7 +47,18 @@
 - Live: a 3-turn piped session recalled "Cane Pay" correctly (7.2 s total, model warm). Unreachable host gives a clean error and exit code 1.
 - Logs record events only (no conversation text); httpx request logs are suppressed.
 
+## Milestone 3 results (verified)
+- Added: sounddevice **0.5.6**, numpy **2.5.4**, faster-whisper **1.2.1** (ctranslate2 4.8.3, onnxruntime 1.31.0), **av pinned <19 (18.1.0)**. PyAV 19 removed `metadata_errors`, which faster-whisper 1.2.1 passes to `av.open()` (TypeError on file input).
+- Mic: WASAPI "Microphone (Realtek(R) Audio)" (index 23) with `auto_convert=True`, so Windows resamples 48 kHz to 16 kHz mono. MME index 1 also works. Steam virtual devices are ignored because the device is selected by the "Realtek" substring.
+- Headset output = Windows default "Realtek HD Audio 2nd output" (index 4).
+- STT bench on CPU int8 (5.9 s clip): base.en 0.72 s, small.en 2.2–2.5 s, both accurate. **Default small.en** for accuracy. `hotwords="Jarvis, Cane Pay, Belize"` fixed "Cane Pay" spelling.
+- Endpointing: calibrates the noise floor for 0.3 s, then threshold = max(0.01, 2.5×floor). Speech starts after 3 loud 30 ms blocks, ends after 0.8 s of silence, 5 s no-speech timeout, 15 s max. Audio stays in memory only (never written to disk).
+- Checks: pytest 18 passed; ruff check/format clean; mypy strict clean.
+- Ambient smoke test: floor 0.0087; no-speech timeout and the "nothing recognized" paths behave correctly.
+- HF model cache: `~/.cache/huggingface/hub` (no symlinks on Windows, harmless warning; set `HF_HUB_DISABLE_SYMLINKS_WARNING=1`).
+
 ## Known issues / watch list
+- STT GPU not attempted (VRAM headroom ~0.8 GB). Revisit in M6 if 2.2 s STT latency is too slow: options are base.en on CPU, or small.en on CUDA (needs cuBLAS/cuDNN 12 DLLs on Windows).
 - **VRAM is nearly full with the LLM loaded.** STT (faster-whisper) will probably need CPU int8 or a small model. Do not raise num_ctx above 8192 without re-measuring.
 - Consider `keep_alive` of 30m+ in the app so the model stays warm between voice requests (avoids the 4.6 s reload).
 - Several output devices exist, so Jarvis must select the output device explicitly (config), not rely on the Windows default.
@@ -59,5 +70,7 @@
 - [x] M1 Ollama + qwen3:8b verified on GPU
 - [x] M1 user interactive test (user: "model is good")
 - [x] M2 Python chat loop
-- [ ] M2 user interactive test
-- [ ] M3 mic + STT
+- [x] M2 user interactive test ("works wonderful")
+- [x] M3 mic + STT code + automated checks
+- [ ] M3 user voice test
+- [ ] M4 voice to AI

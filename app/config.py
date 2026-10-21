@@ -19,6 +19,16 @@ def _env_int(name: str, default: int) -> int:
         raise ValueError(f"{name} must be an integer, got {raw!r}") from exc
 
 
+def _env_float(name: str, default: float) -> float:
+    raw = os.environ.get(name)
+    if raw is None or raw.strip() == "":
+        return default
+    try:
+        return float(raw)
+    except ValueError as exc:
+        raise ValueError(f"{name} must be a number, got {raw!r}") from exc
+
+
 @dataclass(frozen=True)
 class Settings:
     ollama_host: str = "http://127.0.0.1:11434"
@@ -32,6 +42,17 @@ class Settings:
     max_history_turns: int = 20
     log_dir: Path = PROJECT_ROOT / "logs"
 
+    # Speech recognition. CPU int8 by default: the LLM leaves only ~0.8 GB VRAM free.
+    stt_model: str = "small.en"
+    stt_device: str = "cpu"
+    stt_compute_type: str = "int8"
+    # Words Whisper should be biased toward (names it would otherwise mishear).
+    stt_hotwords: str = "Jarvis, Cane Pay, Belize"
+    # Substring of the input device name; empty string means the Windows default.
+    input_device: str = "Realtek"
+    # Speech must be this many times louder than the measured background noise.
+    vad_threshold_ratio: float = 2.5
+
     @classmethod
     def from_env(cls) -> Settings:
         defaults = cls()
@@ -41,4 +62,12 @@ class Settings:
             num_ctx=_env_int("JARVIS_NUM_CTX", defaults.num_ctx),
             keep_alive=os.environ.get("JARVIS_KEEP_ALIVE", defaults.keep_alive),
             max_history_turns=_env_int("JARVIS_MAX_HISTORY_TURNS", defaults.max_history_turns),
+            stt_model=os.environ.get("JARVIS_STT_MODEL", defaults.stt_model),
+            stt_device=os.environ.get("JARVIS_STT_DEVICE", defaults.stt_device),
+            stt_compute_type=os.environ.get("JARVIS_STT_COMPUTE_TYPE", defaults.stt_compute_type),
+            stt_hotwords=os.environ.get("JARVIS_STT_HOTWORDS", defaults.stt_hotwords),
+            input_device=os.environ.get("JARVIS_INPUT_DEVICE", defaults.input_device),
+            vad_threshold_ratio=_env_float(
+                "JARVIS_VAD_THRESHOLD_RATIO", defaults.vad_threshold_ratio
+            ),
         )
