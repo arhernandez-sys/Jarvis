@@ -4,13 +4,39 @@
 > Update this file at the end of every step.
 
 ## Current milestone
-**Milestone 7 (wake word): wake verifier added after user test (2026-10-21). Awaiting the user's re-test.**
-User test 1: "all Hey Jarvis worked", but "Hey Travis" woke it 2/2 at threshold 0.7.
+**Milestones 0-7 COMPLETE and user-verified (2026-10-21). Paused by the user; resume at Milestone 8.**
+Last user confirmation: wake word "works now, Travis rejected".
 
-## Next action
-1. User runs `uv run python -m app.wake_word` (now prints WAKE/REJECTED + what Whisper heard) and says "Hey Jarvis" ~10 times plus near-misses ("Hey Travis", "Jarvis" in a sentence, TV/music). Reports the peak scores. Tune `JARVIS_WAKE_THRESHOLD` (default 0.7).
-2. Then `uv run python -m app.main --wake` for a hands-free conversation; "go to sleep" or Ctrl+C exits.
-3. Milestone 8: computer control. Strict tool registry (validated args, allowlisted apps/paths/sites from config), Ollama tool-calling with qwen3, results reported only from tool output, confirmation for anything consequential. Start with: time/date, open approved app, open approved website, list files in an approved dir, read a selected text file, check whether an app/service is running.
+## Handoff summary (paste into a new conversation)
+> Project Jarvis: a local-first voice assistant on Windows 11 (Ryzen 7 3700X, RTX 3070 8 GB, 32 GB RAM).
+> Repo `C:\Users\arthd\source\repos\Jarvis` (private GitHub arhernandez-sys/Jarvis, branch main).
+> Read PROGRESS.md first. Stack: Python 3.12 via uv; Ollama 0.40.6 + qwen3:8b (num_ctx 8192, 100% GPU,
+> think=False); faster-whisper base.en CPU int8 with Silero VAD endpointing; Kokoro TTS bm_george (CPU);
+> openWakeWord hey_jarvis + Whisper verifier (`--wake`, opt-in); Win32 console Enter/Esc interrupts.
+> Done and user-verified: M0-M7 (env, LLM, Python chat, mic+STT, voice to AI, TTS, natural conversation,
+> wake word). Next: M8 computer control (strict tool registry). Work one milestone at a time, test,
+> and wait for the user's confirmation. Feature branch, then ff-merge to main, then push (user-approved
+> for this repo). Never claim results that weren't observed.
+
+## How to run
+```powershell
+cd C:\Users\arthd\source\repos\Jarvis
+uv sync
+uv run python scripts/download_models.py   # checksum-verified models (Kokoro, openWakeWord)
+uv run python -m app.main                  # push-to-talk: Enter = speak, or type
+uv run python -m app.main --wake           # hands-free: "Hey Jarvis"; "go to sleep" exits
+uv run pytest -q; uv run ruff check .; uv run mypy   # checks (71 tests at pause)
+```
+
+## Next action (when resuming)
+Milestone 8: computer control.
+1. Re-check Ollama tool-calling support for qwen3:8b in the installed ollama-python (0.6.3): `tools=` on chat, `message.tool_calls`.
+2. Design `app/tools/registry.py`: explicit Python functions, pydantic-validated args, read-only vs modifying flag, allowlists loaded from a config file (approved apps with executable paths, websites, directories). No shell/arbitrary code, and `subprocess` only with an argument list (no shell=True).
+3. First tools: current time/date, open approved app, open approved website, list files in an approved directory, read an explicitly selected text file, check whether an app/service is running.
+4. Results come only from tool output (never claim success without it). Confirmation flow for consequential actions. Audit log of tool calls (names/args/result status, no private content). Prompt update: the capability list is generated from the registry.
+5. Tests: arg validation, path traversal (`..`, symlinks, other drives) blocked, non-allowlisted apps/sites rejected, model can't invoke unknown tools.
+
+Later milestones: M9 memory (SQLite), M10 web research, M11 developer assistant, M12 integrations, M13 startup/polish.
 
 ## Verified environment (2026-10-20, via automated diagnostics)
 | Item | Result |
@@ -141,5 +167,5 @@ User test 1: "all Hey Jarvis worked", but "Hey Travis" woke it 2/2 at threshold 
 - [x] M6 user test ("it works now", after the key-interrupt fix)
 - [x] M7 wake word
 - [x] M7 user live test 1 (Jarvis OK; Travis false-wakes, fixed with verifier)
-- [ ] M7 user re-test with verifier
-- [ ] M8 computer control
+- [x] M7 user re-test with verifier ("works now, Travis rejected")
+- [ ] M8 computer control  <- resume here
