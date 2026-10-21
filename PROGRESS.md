@@ -4,10 +4,11 @@
 > Update this file at the end of every step.
 
 ## Current milestone
-**Milestone 6 (natural conversation): DONE and verified by automated and live tests (2026-10-21). Awaiting the user's test.**
+**Milestone 6 (natural conversation): key-interrupt bug fixed (2026-10-21). Awaiting the user's re-test.**
+User report on the first M6 build: "it just keeps listening without me clicking anything, and Enter or Esc does nothing".
 
 ## Next action
-1. User runs `uv run python -m app.main`: check responsiveness, then press Enter while Jarvis is talking (should stop and listen immediately) and Esc (stops only). Confirm base.en recognizes their voice as well as small.en did. If not, set `JARVIS_STT_MODEL=small.en`. Optional: `JARVIS_END_SILENCE_S=1.0` saves 0.2 s per turn if it doesn't cut them off.
+1. User first runs `uv run python -m app.console_keys` (should print `detected: enter/esc`), and says which terminal they use. Then `uv run python -m app.main`: check that it waits for Enter between turns, check responsiveness, then press Enter while Jarvis is talking (should stop and listen immediately) and Esc (stops only). Confirm base.en recognizes their voice as well as small.en did. If not, set `JARVIS_STT_MODEL=small.en`. Optional: `JARVIS_END_SILENCE_S=1.0` saves 0.2 s per turn if it doesn't cut them off.
 2. Milestone 7: wake word ("Jarvis") with openWakeWord (ONNX). Check maintenance, Windows/py3.12 support, and whether a pretrained "hey jarvis" model exists. Keep push-to-talk as the fallback. Idle CPU use, false activations, no ambient audio stored. Explain privacy.
 
 ## Verified environment (2026-10-20, via automated diagnostics)
@@ -90,6 +91,11 @@
 - Measured: STT 0.66-0.88 s, LLM first token 0.26-0.44 s, first audio 1.17-1.60 s after the transcript. **Speech end to first audio is about 3.3 s (was 4.7 s).** The remainder: 1.2 s end-silence + first-sentence TTS.
 - Tooling gotcha: the Write tool turns backslash-u unicode escapes in file content into literal characters. In source, use the N{NAME} escape form or double backslashes.
 - Checks: pytest 44 passed; ruff and mypy clean.
+
+## M6 bug fix: key interrupts (verified by automated tests; real console untested by me)
+- Cause (diagnosed from code; I can't run an interactive console in this tool): the msvcrt KeyWatcher was active during *listening* too, and `msvcrt.kbhit()` can report non-key console events (focus, mouse, the key-up of the Enter that started the turn). (a) A stray "Enter" set listen_requested, so turns auto-chained into new listening. (b) kbhit could be true with no real key, so `getwch()` then blocked and swallowed the user's actual Enter/Esc.
+- Fix: new `app/console_keys.py` with Win32 `ReadConsoleInputW` via ctypes. **Only key-down events of VK_RETURN/VK_ESCAPE count**; everything else is discarded; the buffer is flushed when the watcher starts; it never blocks; it's disabled if there's no interactive console. The watcher is now active **only around respond() (thinking/speaking), never while the mic is open**.
+- Diagnostic: `uv run python -m app.console_keys`. Tests: KeyWatcher with fake key source, INPUT_RECORD layout (20 bytes, union at offset 4). pytest 49 passed; ruff and mypy clean.
 
 ## Known issues / watch list
 - Latency ~3.3 s per voice turn. Further options: end_silence 1.0 s (-0.2 s), first-clause TTS chunking (-0.3 s), STT on GPU (not needed now).

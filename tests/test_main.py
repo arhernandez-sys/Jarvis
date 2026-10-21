@@ -3,7 +3,7 @@ from collections.abc import Iterable, Iterator
 from app.brain import Brain, BrainError
 from app.config import Settings
 from app.conversation import Conversation
-from app.main import respond, voice_turn
+from app.main import respond
 
 
 class FakeBrain(Brain):
@@ -39,9 +39,9 @@ class FakeSpeech:
         pass
 
 
-def test_voice_turn_sends_transcript_and_speaks_reply() -> None:
+def test_respond_sends_text_and_speaks_reply() -> None:
     brain, conv, speech = FakeBrain(), Conversation(system_prompt="SYS"), FakeSpeech()
-    assert voice_turn(lambda: "Jarvis, are you there?", brain, conv, speech) == "Good evening."
+    assert respond(brain, conv, "Jarvis, are you there?", speech) == "Good evening."
     assert speech.spoken == ["Good evening."]
     assert conv.messages()[1:] == [
         {"role": "user", "content": "Jarvis, are you there?"},
@@ -66,17 +66,9 @@ def test_interrupting_speech_stops_generation_and_keeps_partial_reply() -> None:
     assert conv.turn_count == 1
 
 
-def test_voice_turn_with_no_speech_does_not_call_model_or_speak() -> None:
-    brain, conv, speech = FakeBrain(), Conversation(), FakeSpeech()
-    assert voice_turn(lambda: None, brain, conv, speech) is None
-    assert voice_turn(lambda: "", brain, conv, speech) is None
-    assert brain.calls == 0
-    assert speech.spoken == []
-
-
 def test_failed_reply_is_not_spoken_and_leaves_no_dangling_message() -> None:
     conv, speech = Conversation(), FakeSpeech()
-    assert voice_turn(lambda: "hello", FakeBrain(fail=True), conv, speech) is None
+    assert respond(FakeBrain(fail=True), conv, "hello", speech) is None
     assert speech.spoken == []
     assert conv.turn_count == 0
 

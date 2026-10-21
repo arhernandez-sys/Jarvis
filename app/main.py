@@ -8,14 +8,13 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
-import threading
 import time
 from collections.abc import Callable, Iterable, Iterator
-from types import TracebackType
 from typing import Protocol
 
 from app.brain import Brain, BrainError
 from app.config import Settings
+from app.console_keys import KeyWatcher, default_key_source
 from app.conversation import Conversation
 from app.speech_text import sentences_from_chunks
 
@@ -53,47 +52,6 @@ def setup_logging(settings: Settings) -> None:
 def status(text: str) -> None:
     """Show a transient state line (overwritten by whatever prints next)."""
     print(f"\r{text:<24}", end="\r", flush=True)
-
-
-class KeyWatcher:
-    """While active, Enter or Esc stops speech (Windows console only; no-op otherwise).
-
-    Enter also requests a new voice turn, so the user can cut Jarvis off and talk.
-    """
-
-    def __init__(self, speech: SpeechOut | None) -> None:
-        self._speech = speech
-        self._done = threading.Event()
-        self.listen_requested = False
-        self._thread: threading.Thread | None = None
-
-    def __enter__(self) -> KeyWatcher:
-        if self._speech and sys.platform == "win32" and sys.stdin.isatty():
-            self._thread = threading.Thread(target=self._run, daemon=True)
-            self._thread.start()
-        return self
-
-    def __exit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc: BaseException | None,
-        tb: TracebackType | None,
-    ) -> None:
-        self._done.set()
-        if self._thread:
-            self._thread.join(timeout=0.5)
-
-    def _run(self) -> None:
-        import msvcrt
-
-        while not self._done.is_set():
-            if msvcrt.kbhit():
-                key = msvcrt.getwch()
-                if key in ("\r", "\n", "\x1b") and self._speech:
-                    self.listen_requested = key != "\x1b"
-                    self._speech.stop()
-                    return
-            time.sleep(0.03)
 
 
 def respond(
@@ -139,17 +97,6 @@ def respond(
     else:
         conversation.discard_last_user()
     return reply
-
-
-def voice_turn(
-    listen: Listener, brain: Brain, conversation: Conversation, speech: SpeechOut | None = None
-) -> str | None:
-    """One push-to-talk turn. Returns the reply, or None if nothing was sent to the model."""
-    text = listen()
-    if not text:
-        return None
-    print(f"You (voice): {text}")
-    return respond(brain, conversation, text, speech)
 
 
 def build_listener(settings: Settings) -> Listener:
@@ -235,9 +182,12 @@ def run(argv: list[str] | None = None) -> int:
     )
     print(f"\nJARVIS online ({settings.model}). {HELP if listen else TEXT_HELP}\n")
 
+    keys = default_key_source() if speech else None
+    log.info("key interrupts=%s", keys is not None)
+
     listen_now = False  # set when the user interrupted speech with Enter
     while True:
-        if listen_now and listen:
+        if listen_now:
             text = ""
         else:
             try:
@@ -256,19 +206,25 @@ def run(argv: list[str] | None = None) -> int:
             conversation.reset()
             print("[session history cleared]")
             continue
-        if not text and not listen:
-            continue
-        # Push-to-talk: the mic only opens after speech output has finished,
-        # so Jarvis never transcribes its own voice.
-        with KeyWatcher(speech) as keys:
+        if not text:
+            if not listen:
+                continue
             try:
-                if text:
-                    respond(brain, conversation, text, speech)
-                elif listen:
-                    voice_turn(listen, brain, conversation, speech)
+                text = listen() or ""
             except KeyboardInterrupt:
                 print("\n[cancelled]")
-        listen_now = keys.listen_requested
+                continue
+            if not text:
+                continue
+            print(f"You (voice): {text}")
+        # Keys are watched only while Jarvis thinks/speaks, never while the mic is open.
+        # Push-to-talk also means the mic never records Jarvis's own voice.
+        with KeyWatcher(speech.stop if speech else None, keys) as watcher:
+            try:
+                respond(brain, conversation, text, speech)
+            except KeyboardInterrupt:
+                print("\n[cancelled]")
+        listen_now = watcher.listen_requested and listen is not None
 
     print("Jarvis: Goodbye, sir.")
     if speech:
