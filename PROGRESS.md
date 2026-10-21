@@ -4,11 +4,11 @@
 > Update this file at the end of every step.
 
 ## Current milestone
-**Milestone 3 (mic + STT): v2 endpointing (Silero VAD) done. Awaiting the user's re-test.** First user test with energy VAD: 8/12 good (cut off too soon or didn't hear).
+**Milestone 4 (voice to AI): DONE and verified by automated and live tests (2026-10-20). Awaiting the user's voice test.**
 
 ## Next action
-1. User re-runs `uv run python -m app.voice_input --playback` (12 tries) and reports the success count plus `speech level` values. Tuning: `JARVIS_END_SILENCE_S` (cut off: raise to 1.5), `JARVIS_VAD_THRESHOLD` (not heard: lower to 0.35). A speech level <0.02 means raise the mic gain in Windows.
-2. Milestone 4: wire Microphone + Transcriber into app/main.py (push-to-talk: Enter to speak, typed input still allowed), show the transcript, send it to Brain.
+1. User runs `uv run python -m app.main`, presses Enter on an empty line, speaks, and checks the transcript plus reply. Typing still works. `--text-only` skips the mic.
+2. Milestone 5: local TTS. Evaluate Piper (piper-tts, ONNX, CPU) vs Kokoro (82M, ONNX). Verify Windows/py3.12 wheels and current maintenance first. Play through the headset (Windows default output, index 4). Never record while speaking (push-to-talk makes this simple). Voice/speed configurable.
 
 ## Verified environment (2026-10-20, via automated diagnostics)
 | Item | Result |
@@ -59,7 +59,17 @@
 - Ambient smoke test: floor 0.0087; no-speech timeout and the "nothing recognized" paths behave correctly.
 - HF model cache: `~/.cache/huggingface/hub` (no symlinks on Windows, harmless warning; set `HF_HUB_DISABLE_SYMLINKS_WARNING=1`).
 
+## Milestone 4 results (verified)
+- `app/main.py`: empty Enter = push-to-talk voice turn (prints `You (voice): ...`, STT timing), typed text = text turn, `--text-only` flag. Audio is lazy-imported, so an audio failure falls back to text mode instead of crashing.
+- `Brain.warmup()` preloads the model at startup, so the first reply's first token arrives in 0.03 s (no 4.6 s cold load).
+- Logs: timings (stt elapsed, first_token, total) only, no content.
+- **Honesty fix:** with the original prompt, Jarvis claimed "I can manage your calendar, set reminders, send emails" and once said "I'll set a reminder". The new prompt has an explicit complete capability list, a NO-tools list, a ban on "I'll do it" and follow-up offers, and one example. Temperature went 0.6 to 0.4. Scripted check: 0/20 false claims (5 questions × 4 runs).
+- Input strips a leading U+FEFF (PowerShell pipes add a BOM, which had broken `/exit` in piped tests).
+- E2E from WAV: STT 2.5 s, then the correct refusal for "open VS Code / check website".
+- Checks: pytest 25 passed; ruff and mypy clean.
+
 ## Known issues / watch list
+- Model sometimes makes soft offers it can't fulfil ("look up the current time instead?"). Real fix in M8: actions are claimed only via tool results.
 - STT GPU not attempted (VRAM headroom ~0.8 GB). Revisit in M6 if 2.2 s STT latency is too slow: options are base.en on CPU, or small.en on CUDA (needs cuBLAS/cuDNN 12 DLLs on Windows).
 - **VRAM is nearly full with the LLM loaded.** STT (faster-whisper) will probably need CPU int8 or a small model. Do not raise num_ctx above 8192 without re-measuring.
 - Consider `keep_alive` of 30m+ in the app so the model stays warm between voice requests (avoids the 4.6 s reload).
@@ -74,5 +84,7 @@
 - [x] M2 Python chat loop
 - [x] M2 user interactive test ("works wonderful")
 - [x] M3 mic + STT code + automated checks
-- [ ] M3 user voice test
-- [ ] M4 voice to AI
+- [x] M3 user voice test (12/12 after Silero VAD)
+- [x] M4 voice to AI
+- [ ] M4 user voice test
+- [ ] M5 TTS

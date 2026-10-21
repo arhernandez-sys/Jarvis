@@ -38,6 +38,18 @@ class Brain:
                 f"Run: ollama pull {self._settings.model}"
             )
 
+    def warmup(self) -> None:
+        """Load the model into VRAM now so the first real reply isn't delayed by ~5 s."""
+        try:
+            self._client.generate(
+                model=self._settings.model,
+                prompt="",
+                keep_alive=self._settings.keep_alive,
+                options={"num_ctx": self._settings.num_ctx},
+            )
+        except (ConnectionError, httpx.HTTPError, ollama.ResponseError) as exc:
+            raise BrainError(f"Could not load {self._settings.model!r}: {exc}") from exc
+
     def stream_reply(self, conversation: Conversation) -> Iterator[str]:
         """Yield the assistant reply in text chunks as the model generates it."""
         try:

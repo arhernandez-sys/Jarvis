@@ -37,7 +37,8 @@ class Settings:
     num_ctx: int = 8192
     # Keep the model warm between requests to avoid the ~5 s reload.
     keep_alive: str = "30m"
-    temperature: float = 0.6
+    # 0.4 rather than 0.6: fewer invented capabilities in testing, still natural phrasing.
+    temperature: float = 0.4
     # Number of user/assistant exchanges kept in the prompt (system prompt is always kept).
     max_history_turns: int = 20
     log_dir: Path = PROJECT_ROOT / "logs"

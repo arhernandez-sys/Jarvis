@@ -26,6 +26,11 @@ class FakeClient:
             raise self.error
         return ollama.ListResponse(models=[ollama.ListResponse.Model(model=m) for m in self.models])
 
+    def generate(self, **kwargs: Any) -> None:
+        self.last_kwargs = kwargs
+        if self.error:
+            raise self.error
+
     def chat(self, **kwargs: Any) -> Iterator[ollama.ChatResponse]:
         self.last_kwargs = kwargs
         if self.error:
@@ -72,3 +77,15 @@ def test_check_reports_unreachable_server() -> None:
 def test_check_reports_missing_model() -> None:
     with pytest.raises(BrainError, match="ollama pull qwen3:8b"):
         make_brain(FakeClient(models=["llama3.1:8b"])).check()
+
+
+def test_warmup_loads_model_with_keep_alive() -> None:
+    client = FakeClient()
+    make_brain(client).warmup()
+    assert client.last_kwargs["model"] == "qwen3:8b"
+    assert client.last_kwargs["keep_alive"] == "30m"
+
+
+def test_warmup_failure_becomes_brain_error() -> None:
+    with pytest.raises(BrainError, match="Could not load"):
+        make_brain(FakeClient(error=ConnectionError("down"))).warmup()
