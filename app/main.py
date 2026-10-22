@@ -17,8 +17,10 @@ from typing import Protocol
 from app.brain import Brain, BrainError
 from app.config import Settings
 from app.console_keys import KeyWatcher, default_key_source
-from app.conversation import Conversation
+from app.conversation import Conversation, ToolCall, build_system_prompt
 from app.speech_text import sentences_from_chunks
+from app.tools.builtin import AllowlistError, build_registry, load_allowlist
+from app.tools.registry import Registry
 
 HELP = (
     "Press Enter on an empty line to speak, or type a message. While Jarvis is talking: "
@@ -37,6 +39,8 @@ PRIVACY = (
 EXIT_COMMANDS = {"/exit", "/quit", "exit", "quit"}
 SLEEP_COMMANDS = {"go to sleep", "stop listening", "goodbye", "good bye", "shut down"}
 BOM = "\N{ZERO WIDTH NO-BREAK SPACE}"  # PowerShell prepends this to piped input
+# Model calls per user turn that may request tools; one more round must answer in words.
+MAX_TOOL_ROUNDS = 3
 
 # Returns the recognized text, or None if nothing usable was heard.
 Listener = Callable[[], str | None]
@@ -77,26 +81,52 @@ def is_sleep_command(text: str) -> bool:
 
 
 def respond(
-    brain: Brain, conversation: Conversation, text: str, speech: SpeechOut | None = None
+    brain: Brain,
+    conversation: Conversation,
+    text: str,
+    speech: SpeechOut | None = None,
+    registry: Registry | None = None,
 ) -> str | None:
     """Stream the reply to text, printing it and speaking each sentence as it completes.
 
-    Returns the reply (possibly partial if interrupted), or None if the model call failed.
+    If the model calls tools, they run through the registry and the model is asked again
+    with the results (up to MAX_TOOL_ROUNDS), all within one spoken reply.
+    Returns the final reply (possibly partial if interrupted), or None if the model failed.
     """
     conversation.add_user(text)
-    parts: list[str] = []
+    parts: list[str] = []  # text of the current model round
     t0 = time.perf_counter()
+    tools = registry.schemas() if registry else None
 
     def chunks() -> Iterator[str]:
-        status("Thinking...")
-        for i, chunk in enumerate(brain.stream_reply(conversation)):
-            if i == 0:
-                log.info("reply first_token=%.2fs", time.perf_counter() - t0)
-                print(f"\r{'':<40}\rJarvis: ", end="", flush=True)
-            parts.append(chunk)
-            print(chunk, end="", flush=True)
-            yield chunk
+        for round_no in range(MAX_TOOL_ROUNDS + 1):
+            status("Thinking...")
+            parts.clear()
+            calls: list[ToolCall] = []
+            # The last round offers no tools, so the model has to answer in words.
+            offered = tools if round_no < MAX_TOOL_ROUNDS else None
+            for item in brain.stream_reply(conversation, offered):
+                if isinstance(item, ToolCall):
+                    calls.append(item)
+                    continue
+                if not parts:
+                    log.info("reply first_token=%.2fs", time.perf_counter() - t0)
+                    print(f"\r{'':<40}\rJarvis: ", end="", flush=True)
+                parts.append(item)
+                print(item, end="", flush=True)
+                yield item
+            if not calls or registry is None:
+                return
+            if parts:
+                print()
+            conversation.add_assistant("".join(parts).strip(), calls)
+            for call in calls:
+                status(f"Running {call.name}...")
+                result = registry.execute(call.name, call.arguments)
+                print(f"\r{'':<40}\r[tool] {call.name}: {'ok' if result.ok else 'failed'}")
+                conversation.add_tool_result(call.name, result.for_model())
 
+    failed = False
     try:
         if speech:
             if not speech.say_stream(sentences_from_chunks(chunks())):
@@ -106,19 +136,15 @@ def respond(
                 pass
     except BrainError as exc:
         print(f"\n[error] {exc}")
-        conversation.discard_last_user()
-        return None
+        failed = True
     except KeyboardInterrupt:
         print(" [interrupted]", end="")
     except Exception as exc:  # speech failure must not lose the text reply
         print(f"\n[speech error] {exc}")
     print()
-    reply = "".join(parts).strip()
-    if reply:
-        conversation.add_assistant(reply)
-    else:
-        conversation.discard_last_user()
-    return reply
+    reply = "" if failed else "".join(parts).strip()
+    conversation.end_turn(reply)
+    return None if failed else reply
 
 
 @dataclass
@@ -206,6 +232,12 @@ def run(argv: list[str] | None = None) -> int:
 
     settings = Settings.from_env()
     setup_logging(settings)
+    try:
+        registry = build_registry(load_allowlist(settings.tools_config))
+    except AllowlistError as exc:
+        print(f"[error] Tool allowlist is invalid: {exc}")
+        log.error("allowlist invalid")
+        return 1
     brain = Brain(settings)
     try:
         brain.check()
@@ -235,7 +267,10 @@ def run(argv: list[str] | None = None) -> int:
 
     ptt = listeners.push_to_talk if listeners else None
     wake = listeners.wake if listeners else None
-    conversation = Conversation(max_turns=settings.max_history_turns)
+    conversation = Conversation(
+        system_prompt=build_system_prompt([t.summary for t in registry.tools]),
+        max_turns=settings.max_history_turns,
+    )
     log.info(
         "session started model=%s stt=%s voice_in=%s wake=%s voice_out=%s keys=%s",
         settings.model,
@@ -245,7 +280,9 @@ def run(argv: list[str] | None = None) -> int:
         speech is not None,
         keys is not None,
     )
-    print(f"\nJARVIS online ({settings.model}).")
+    print(f"\nJARVIS online ({settings.model}). Tools: {', '.join(registry.names)}.")
+    if not settings.tools_config.exists():
+        print(f"[note] No {settings.tools_config.name}; copy tools.example.toml to add apps.")
     if wake:
         print(f"{WAKE_HELP}\n{PRIVACY}\n")
     else:
@@ -295,7 +332,7 @@ def run(argv: list[str] | None = None) -> int:
         # and the mic stream is closed during replies so Jarvis never hears itself.
         with KeyWatcher(speech.stop if speech else None, keys) as watcher:
             try:
-                respond(brain, conversation, text, speech)
+                respond(brain, conversation, text, speech, registry)
             except KeyboardInterrupt:
                 print("\n[cancelled]")
         listen_now = watcher.listen_requested

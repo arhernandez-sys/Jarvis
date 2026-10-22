@@ -20,6 +20,12 @@ uv run python -m app.main                # Enter = speak, or type; replies are s
 
 Flags: `--wake` (hands-free: say "Hey Jarvis"), `--text-only` (no mic), `--mute` (no speech output).
 
+Computer control: copy `tools.example.toml` to `tools.local.toml` (gitignored) and list the apps,
+https websites and folders Jarvis may use. It can tell the time, open those apps/sites, check if an
+app is running, list those folders and read text files in them (never `.env`, keys or other
+secret-looking files). Nothing outside the allowlist, no shell commands, no writes or deletes.
+Tool calls are audit-logged (tool name, arguments, ok/failed; never file contents).
+
 Wake-word privacy: with `--wake` the mic stays open, but audio is scored in memory and discarded; nothing is stored or sent. The pretrained hey_jarvis model is CC BY-NC-SA 4.0 (personal/non-commercial use only).
 
 Component tests:

@@ -1,0 +1,19 @@
+# Jarvis tool allowlist. Copy to tools.local.toml (gitignored) and edit.
+# Jarvis can only open, check or read what is listed here. Names are what you say
+# ("open vscode"): lowercase letters, digits, - or _. Changes apply on restart.
+
+[apps]
+# name = 'C:\full\path\to\app.exe'   or   name = { path = '...', args = ["--flag"] }
+# process = the .exe to look for when asked "is it running" (default: the path's file).
+notepad = 'C:\Windows\System32\notepad.exe'
+calculator = { path = 'C:\Windows\System32\calc.exe', process = "CalculatorApp.exe" }
+# vscode = 'C:\Users\YOU\AppData\Local\Programs\Microsoft VS Code\Code.exe'
+
+[websites]
+# https:// only.
+github = "https://github.com"
+
+[folders]
+# Read-only: Jarvis can list these and read text files inside them (not subfolders'
+# symlinks pointing elsewhere, and never .env, keys or other secret-looking files).
+# documents = 'C:\Users\YOU\Documents'

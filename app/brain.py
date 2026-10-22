@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterator
+from typing import Any
 
 import httpx
 import ollama
 
 from app.config import Settings
-from app.conversation import Conversation
+from app.conversation import Conversation, ToolCall
 
 log = logging.getLogger(__name__)
 
@@ -50,12 +51,15 @@ class Brain:
         except (ConnectionError, httpx.HTTPError, ollama.ResponseError) as exc:
             raise BrainError(f"Could not load {self._settings.model!r}: {exc}") from exc
 
-    def stream_reply(self, conversation: Conversation) -> Iterator[str]:
-        """Yield the assistant reply in text chunks as the model generates it."""
+    def stream_reply(
+        self, conversation: Conversation, tools: list[dict[str, Any]] | None = None
+    ) -> Iterator[str | ToolCall]:
+        """Yield the reply as it is generated: text chunks, plus any tool calls requested."""
         try:
             stream = self._client.chat(
                 model=self._settings.model,
                 messages=conversation.messages(),
+                tools=tools or None,
                 stream=True,
                 think=False,
                 options={
@@ -69,6 +73,8 @@ class Brain:
                 text = chunk.message.content
                 if text:
                     yield text
+                for call in chunk.message.tool_calls or []:
+                    yield ToolCall(call.function.name, dict(call.function.arguments or {}))
         except (ConnectionError, httpx.HTTPError) as exc:
             log.warning("ollama connection failed: %s", type(exc).__name__)
             raise BrainError("Lost connection to Ollama. Is it still running?") from exc

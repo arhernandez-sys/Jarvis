@@ -55,6 +55,9 @@ class Settings:
     # Number of user/assistant exchanges kept in the prompt (system prompt is always kept).
     max_history_turns: int = 20
     log_dir: Path = PROJECT_ROOT / "logs"
+    # Apps, websites and folders the tools may touch (copy tools.example.toml). Missing
+    # file = only the date/time tool is available.
+    tools_config: Path = PROJECT_ROOT / "tools.local.toml"
 
     # Speech recognition. CPU int8 by default: the LLM leaves only ~0.8 GB VRAM free.
     # base.en measured 0.69 s/clip vs small.en 2.27 s with equal accuracy on test phrases;
@@ -97,6 +100,7 @@ class Settings:
             keep_alive=os.environ.get("JARVIS_KEEP_ALIVE", defaults.keep_alive),
             max_reply_tokens=_env_int("JARVIS_MAX_REPLY_TOKENS", defaults.max_reply_tokens),
             max_history_turns=_env_int("JARVIS_MAX_HISTORY_TURNS", defaults.max_history_turns),
+            tools_config=Path(os.environ.get("JARVIS_TOOLS_CONFIG", defaults.tools_config)),
             stt_model=os.environ.get("JARVIS_STT_MODEL", defaults.stt_model),
             stt_device=os.environ.get("JARVIS_STT_DEVICE", defaults.stt_device),
             stt_compute_type=os.environ.get("JARVIS_STT_COMPUTE_TYPE", defaults.stt_compute_type),

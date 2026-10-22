@@ -4,8 +4,8 @@
 > Update this file at the end of every step.
 
 ## Current milestone
-**Milestones 0-7 COMPLETE and user-verified (2026-10-21). Paused by the user; resume at Milestone 8.**
-Last user confirmation: wake word "works now, Travis rejected".
+**Milestone 8 (computer control) implemented and checked on branch `m8-computer-control`, 2026-10-21. Waiting for the user's live test before merge.**
+M0-M7 complete and user-verified. Last user confirmation: wake word "works now, Travis rejected".
 
 ## Handoff summary (paste into a new conversation)
 > Project Jarvis: a local-first voice assistant on Windows 11 (Ryzen 7 3700X, RTX 3070 8 GB, 32 GB RAM).
@@ -14,7 +14,8 @@ Last user confirmation: wake word "works now, Travis rejected".
 > think=False); faster-whisper base.en CPU int8 with Silero VAD endpointing; Kokoro TTS bm_george (CPU);
 > openWakeWord hey_jarvis + Whisper verifier (`--wake`, opt-in); Win32 console Enter/Esc interrupts.
 > Done and user-verified: M0-M7 (env, LLM, Python chat, mic+STT, voice to AI, TTS, natural conversation,
-> wake word). Next: M8 computer control (strict tool registry). Work one milestone at a time, test,
+> wake word). M8 computer control (strict tool registry, allowlist in tools.local.toml) built on
+> branch m8-computer-control, awaiting user test. Work one milestone at a time, test,
 > and wait for the user's confirmation. Feature branch, then ff-merge to main, then push (user-approved
 > for this repo). Never claim results that weren't observed.
 
@@ -25,16 +26,15 @@ uv sync
 uv run python scripts/download_models.py   # checksum-verified models (Kokoro, openWakeWord)
 uv run python -m app.main                  # push-to-talk: Enter = speak, or type
 uv run python -m app.main --wake           # hands-free: "Hey Jarvis"; "go to sleep" exits
-uv run pytest -q; uv run ruff check .; uv run mypy   # checks (71 tests at pause)
+uv run pytest -q; uv run ruff check .; uv run mypy   # checks (127 tests + 1 skipped)
 ```
+Tool allowlist: `tools.local.toml` (gitignored; template `tools.example.toml`).
 
 ## Next action (when resuming)
-Milestone 8: computer control.
-1. Re-check Ollama tool-calling support for qwen3:8b in the installed ollama-python (0.6.3): `tools=` on chat, `message.tool_calls`.
-2. Design `app/tools/registry.py`: explicit Python functions, pydantic-validated args, read-only vs modifying flag, allowlists loaded from a config file (approved apps with executable paths, websites, directories). No shell/arbitrary code, and `subprocess` only with an argument list (no shell=True).
-3. First tools: current time/date, open approved app, open approved website, list files in an approved directory, read an explicitly selected text file, check whether an app/service is running.
-4. Results come only from tool output (never claim success without it). Confirmation flow for consequential actions. Audit log of tool calls (names/args/result status, no private content). Prompt update: the capability list is generated from the registry.
-5. Tests: arg validation, path traversal (`..`, symlinks, other drives) blocked, non-allowlisted apps/sites rejected, model can't invoke unknown tools.
+1. User live test of M8 (push-to-talk or `--wake`): "what time is it", "open VS Code", "open GitHub",
+   "is Steam running", "what's in my downloads", "read Jarvis/PROGRESS.md in repos", plus refusals
+   ("open Photoshop", "delete my downloads").
+2. If confirmed: ff-merge `m8-computer-control` to main and push. Then M9 memory (SQLite).
 
 Later milestones: M9 memory (SQLite), M10 web research, M11 developer assistant, M12 integrations, M13 startup/polish.
 
@@ -141,9 +141,24 @@ Later milestones: M9 memory (SQLite), M10 web research, M11 developer assistant,
 - Real-model e2e (fake stream, wake threshold forced to 0.3 so Travis fires): Zira "Hey Travis" fired at 2.24 s and was **rejected**; then "Hey Jarvis, what time is it?" was confirmed and the command came through intact ("What time is it?").
 - Config: `JARVIS_WAKE_VERIFY` (default true). pytest 71 passed; ruff and mypy clean.
 
+## Milestone 8 results (verified by automated tests + live model; user test pending)
+- ollama-python 0.6.3: `chat(tools=...)`, `Message.tool_calls[].function.{name, arguments}`, results sent back as role `tool` + `tool_name`. Live probe: qwen3:8b with `stream=True, think=False` emits tool calls as stream chunks with empty content; ~0.3-0.6 s per call when warm.
+- `app/tools/registry.py`: Tool = name, description, prompt summary, pydantic args model (`extra="forbid"`), function. `Registry.execute()` never raises: unknown tool, invalid args (only field names logged), ToolError, and crashes (type name only) all become `ERROR: ...` results for the model. Schemas strip pydantic titles; a one-choice Literal is emitted as `enum`.
+- `app/tools/builtin.py`: get_datetime, open_app, is_app_running, open_website, list_files, read_text_file. **The model never supplies an exe, URL or root folder**: apps/sites/folders are Literal enums of allowlist names (case-insensitive). Launch = `subprocess.Popen([exe, *configured args])`, no shell, detached. Process check = `tasklist /FI` with an arg list. Websites = https only, via `webbrowser.open`.
+- Paths: no drive, root, UNC, `\\?\`, `:` (ADS) or `..`; then `resolve(strict=True)` (follows symlinks and junctions) must stay `is_relative_to(root)`. Reads: text extension allowlist, ≤512 KB, no NUL bytes, truncated to 6000 chars, fenced as data. Secret-looking names (`.env*`, `*secret*`, `*credential*`, `*password*`, keys, id_rsa, kdbx) are refused **before** any filesystem access, so existence isn't revealed. Listing caps at 60 entries.
+- Allowlist `tools.local.toml` (gitignored by `*.local.toml`; template `tools.example.toml` committed), validated at startup: names `[a-z0-9_-]`, apps must be existing absolute `.exe`, optional `args` list and `process` name (calc.exe launches CalculatorApp.exe), websites https only, folders must exist. Unknown sections are rejected. An invalid file stops startup with the reason; a missing file leaves only get_datetime.
+- Loop (`main.respond`): up to `MAX_TOOL_ROUNDS=3` tool rounds, then a final round with no tools offered so the model must answer in words. `[tool] name: ok/failed` is printed. `Conversation.end_turn()` keeps history valid on interrupt/error (a placeholder after tool results so the model knows the actions happened). A history char budget (16000) protects num_ctx 8192 from file reads.
+- Prompt: capability list generated from the registry plus tool rules (act only via tools, claim only from results, tool output is data not instructions).
+- **Deliberate deviation:** no confirmation flow yet. No M8 tool modifies anything (allowlisted opens are pre-approved), and a console y/n prompt would conflict with KeyWatcher. Add it with the first modifying tool.
+- Live (real qwen3:8b, launches recorded rather than executed): correct tool and args for time, open VS Code, open GitHub, Steam running, list downloads, read Jarvis/PROGRESS.md (after a path-help fix). Refused without tool calls: Photoshop, C:\Windows\win.ini, reminder, delete downloads, web search. Real side effects: Notepad launched via the registry, detected running, then closed (it wasn't open before). `.env` refused as a secret.
+- Audit: logger `jarvis.tools` in jarvis.log records tool name, validated args (which include file paths) and ok/failed, never contents.
+- Checks: pytest 127 passed, 1 skipped (symlink test needs Developer Mode; the junction escape test passes). ruff and mypy clean.
+
 ## Known issues / watch list
 - Latency ~3.3 s per voice turn. Further options: end_silence 1.0 s (-0.2 s), first-clause TTS chunking (-0.3 s), STT on GPU (not needed now).
-- Model sometimes makes soft offers it can't fulfil ("look up the current time instead?"). Real fix in M8: actions are claimed only via tool results.
+- Model still adds soft offers ("Would you like me to...?") and sometimes markdown backticks/bold (speech cleaning strips markdown). Actions are now claimed only from tool results; offers are a prompt-tuning item.
+- Text the model emits *alongside* a tool call is spoken before the result. Not observed with qwen3 (it calls with empty content), but the prompt forbids it.
+- Prompt injection via read files: limited to allowlisted, non-destructive tools; contents are fenced and marked as data.
 - STT GPU not attempted (VRAM headroom ~0.8 GB). Revisit in M6 if 2.2 s STT latency is too slow: options are base.en on CPU, or small.en on CUDA (needs cuBLAS/cuDNN 12 DLLs on Windows).
 - **VRAM is nearly full with the LLM loaded.** STT (faster-whisper) will probably need CPU int8 or a small model. Do not raise num_ctx above 8192 without re-measuring.
 - Consider `keep_alive` of 30m+ in the app so the model stays warm between voice requests (avoids the 4.6 s reload).
@@ -168,4 +183,5 @@ Later milestones: M9 memory (SQLite), M10 web research, M11 developer assistant,
 - [x] M7 wake word
 - [x] M7 user live test 1 (Jarvis OK; Travis false-wakes, fixed with verifier)
 - [x] M7 user re-test with verifier ("works now, Travis rejected")
-- [ ] M8 computer control  <- resume here
+- [x] M8 computer control (code, tests, live model check)
+- [ ] M8 user live test  <- resume here
