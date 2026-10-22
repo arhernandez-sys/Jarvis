@@ -153,6 +153,7 @@ def test_enable_cli_starts_now_unless_told_not_to(
     started: list[Path] = []
     monkeypatch.setattr(st, "start_now", started.append)
     monkeypatch.setattr(st, "startup_dir", lambda: tmp_path)
+    monkeypatch.setattr(st, "running_pid", lambda: None)  # ignore a real running Jarvis
     monkeypatch.setattr(st.shutil, "which", lambda name: str(UV))
     assert st.main(["enable", "--push-to-talk", "--no-start"]) == 0
     assert started == []

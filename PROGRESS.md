@@ -30,7 +30,7 @@ uv sync
 uv run python scripts/download_models.py   # checksum-verified models (Kokoro, openWakeWord)
 uv run python -m app.main                  # push-to-talk: Enter = speak, or type
 uv run python -m app.main --wake           # hands-free: "Hey Jarvis"; "go to sleep" exits
-uv run pytest -q; uv run ruff check .; uv run mypy   # checks (272 tests + 1 skipped)
+uv run pytest -q; uv run ruff check .; uv run mypy   # checks (283 tests + 1 skipped)
 uv run python -m app.startup status        # start-with-Windows: enable --wake --hidden | start | stop | disable
 uv run python -m app.web --set-key         # store Tavily key (hidden prompt); --search "q" to test
 uv run python -m app.memory list           # inspect/delete long-term memories
@@ -39,7 +39,11 @@ Tool allowlist: `tools.local.toml` (gitignored; template `tools.example.toml`).
 
 ## Next action (when resuming)
 All planned milestones (M0-M13) are done. Jarvis runs hidden at sign-in on this PC
-(`app.startup enable --wake --hidden`). Next: the user picks an enhancement from the backlog.
+(`app.startup enable --wake --hidden`).
+1. Enhancement 1 (user pick, 2026-10-21): media & volume control on branch `media-volume`.
+   User live test: "pause", "resume", "next song", "volume to 30", "louder", "mute"/"unmute",
+   "what's the volume". Restart the hidden Jarvis first (`app.startup stop` then `start`) so it
+   loads the new code. If confirmed: ff-merge to main, push, then the user picks the next one.
 Enhancements are a post-milestone backlog, chosen by the
 user one at a time with the same branch/test/confirm workflow. Ideas offered: faster replies
 (earlier streaming, GPU STT), reminders/timers, read-only calendar/email (OAuth), media keys
@@ -231,6 +235,15 @@ Later milestones: M11 developer assistant, M12 integrations, M13 startup/polish.
 - Live: stopped the console Jarvis, enabled hidden; the background Jarvis (pythonw PID 16204, MainWindowHandle 0 = no window) logged "session started ... keys=False" at 21:43:24 and spoke "Jarvis online"; **the user then used it** (wake confirmed, open_website youtube + youtube_search). `status` reports "hidden in the background ... Running now (PID 16204)".
 - Checks: pytest 272 passed, 1 skipped; ruff and mypy clean.
 
+## Enhancement 1: media & volume control (automated tests + real Core Audio + live model; user test pending)
+- `app/tools/media_tools.py`, no new dependencies. `media_key` presses VK_MEDIA_PLAY_PAUSE/NEXT/PREV/STOP via `keybd_event` (whatever app Windows routes media keys to). The result says the key was *sent* ("I can't see what's playing"), since play_pause is a toggle and Jarvis can't read the state.
+- Volume: Core Audio `IAudioEndpointVolume` via raw COM vtables in ctypes (MMDeviceEnumerator → GetDefaultAudioEndpoint(eRender, eMultimedia) → Activate → Get/SetMasterVolumeLevelScalar, Get/SetMute), opened per call (the default device can change), CoInitializeEx balanced, every interface Released. Tools: set_volume (0-100), adjust_volume (±100, clamped), set_mute (warns that Jarvis's replies go silent), get_volume. They share one capability line (empty summaries are skipped in the prompt).
+- Verified on the real device: read 100% / unmuted; set 99 → read 99 → restored 100; mute → read True → restored False. A test reads the real device (read-only).
+- Live model (fake audio, recorded keys; the user's media wasn't touched): first run said "50%" when the result was 40%. Fixed by results of the form "Volume changed from X% to Y%. Say Y%."; then 26/26 correct over 2 runs (pause/resume/unpause/next/previous, set/louder/quieter/by 20, get, mute/unmute, 150 → validation error, explained).
+- Prompt cannot-list: "control devices or video playback" became "control other devices".
+- Real media-key presses are untested by me (they would toggle the user's playback); the user tests them.
+- Checks: pytest 283 passed, 1 skipped; ruff and mypy clean.
+
 ## Known issues / watch list
 - Latency ~3.3 s per voice turn (minus ~1.1 s on long first sentences since M13). Further options: end_silence 1.0 s (-0.2 s), STT on GPU (VRAM-limited).
 - Model still adds real-question offers ("Would you like me to...?"), sometimes for things it can't do; pure filler is now dropped from speech (M13). Markdown is stripped from speech.
@@ -272,4 +285,5 @@ Later milestones: M11 developer assistant, M12 integrations, M13 startup/polish.
 - [x] M12 user live test ("works")
 - [x] M13 startup/polish (code, tests, real measurements)
 - [x] M13 user live test ("works", hidden background mode)
-- [ ] Enhancement backlog (user picks)  <- resume here
+- [x] Enhancement 1: media & volume control (code, tests, real Core Audio, live model)
+- [ ] Enhancement 1 user live test  <- resume here

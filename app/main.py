@@ -33,6 +33,7 @@ from app.tools.builtin import (
     open_url,
 )
 from app.tools.dev_tools import build_dev_tools
+from app.tools.media_tools import build_media_tools
 from app.tools.memory_tools import build_memory_tools
 from app.tools.registry import Registry
 from app.tools.web_tools import WEB_TOOL, build_web_tools
@@ -367,7 +368,10 @@ def _run(args: argparse.Namespace, settings: Settings) -> int:
     if settings.web_search:  # YouTube also sends the query online
         for tool in build_youtube_tools(open_url, searcher):
             registry.register(tool)
-    summaries = [t.summary for t in registry.tools]
+    for tool in build_media_tools():
+        registry.register(tool)
+    # Related tools share one capability line; the others have an empty summary.
+    summaries = [t.summary for t in registry.tools if t.summary]
 
     def system_prompt() -> str:
         # Rebuilt every turn so newly saved or forgotten memories show up immediately.
