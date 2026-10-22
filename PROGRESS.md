@@ -4,7 +4,7 @@
 > Update this file at the end of every step.
 
 ## Current milestone
-**Milestones 0-11 COMPLETE and user-verified (2026-10-21). Next: Milestone 12 integrations (YouTube, GitHub).**
+**Milestones 0-11 COMPLETE and user-verified (2026-10-21). Milestone 12 (YouTube + GitHub integrations) implemented on branch `m12-integrations`; waiting for the user's live test.**
 Last user confirmation: M11 developer assistant "works".
 
 ## Handoff summary (paste into a new conversation)
@@ -17,6 +17,7 @@ Last user confirmation: M11 developer assistant "works".
 > wake word, M8 computer control via a strict tool registry + tools.local.toml allowlist).
 > M9 explicit long-term memory (SQLite, data/jarvis.db). M10 web search via Tavily
 > (key in user env var TAVILY_API_KEY). M11 developer assistant ([projects] in tools.local.toml).
+> M12 YouTube + GitHub (gh) integrations built on branch m12-integrations, awaiting user test.
 > Work one milestone at a time, test,
 > and wait for the user's confirmation. Feature branch, then ff-merge to main, then push (user-approved
 > for this repo). Never claim results that weren't observed.
@@ -28,18 +29,18 @@ uv sync
 uv run python scripts/download_models.py   # checksum-verified models (Kokoro, openWakeWord)
 uv run python -m app.main                  # push-to-talk: Enter = speak, or type
 uv run python -m app.main --wake           # hands-free: "Hey Jarvis"; "go to sleep" exits
-uv run pytest -q; uv run ruff check .; uv run mypy   # checks (215 tests + 1 skipped)
+uv run pytest -q; uv run ruff check .; uv run mypy   # checks (242 tests + 1 skipped)
 uv run python -m app.web --set-key         # store Tavily key (hidden prompt); --search "q" to test
 uv run python -m app.memory list           # inspect/delete long-term memories
 ```
 Tool allowlist: `tools.local.toml` (gitignored; template `tools.example.toml`).
 
 ## Next action (when resuming)
-Milestone 12 integrations (user decision, 2026-10-21):
-1. YouTube: youtube_search (opens the results page for a query, URL built in code) and
-   play_youtube (Tavily search restricted to youtube.com, open the first watch?v=<11-char id>
-   URL, validated by regex).
-2. GitHub: git fetch (so "up to date with GitHub" is true), open PRs and CI status via `gh`.
+1. User live test of M12 on branch `m12-integrations` (voice): "search YouTube for lofi",
+   "play the latest MKBHD video", "pause the video" (refused), "is the school project up to
+   date with GitHub", "open pull requests on pharmacy", "did CI pass on school".
+2. If confirmed: ff-merge to main and push. Then M13 startup/polish (autostart, latency,
+   soft-offer prompt tuning).
 
 Later milestones: M11 developer assistant, M12 integrations, M13 startup/polish.
 
@@ -199,6 +200,13 @@ Later milestones: M11 developer assistant, M12 integrations, M13 startup/polish.
 - Local config added for jarvis (tests, lint), pharmacy (lint), school, ad-inovo. cane-payroll has no .git at its top level, so it was left out.
 - Checks: pytest 215 passed, 1 skipped; ruff and mypy clean.
 
+## Milestone 12 results (verified by automated tests + live model with real Tavily, git fetch and gh)
+- YouTube (`app/tools/youtube_tools.py`): `youtube_search` opens `https://www.youtube.com/results?search_query=` + quote_plus(query); `play_youtube` calls Tavily with `include_domains=["youtube.com"]` (TavilyClient.search gained `include_domains`), extracts an 11-char video ID from watch?v= / youtu.be / shorts URLs on exact YouTube hosts only, and opens a **rebuilt** canonical `https://www.youtube.com/watch?v=ID` (no web URL is opened as given). With no video found it falls back to the results page. Both are `sends_external` (one per turn, never mixed with private reads), log_args=False, and refuse secret-looking queries. Registered only when JARVIS_WEB_SEARCH is on; play_youtube also needs the Tavily key.
+- GitHub (in dev_tools): `check_remote` = `git fetch --quiet --no-tags origin` (60 s) then status worded "on GitHub, fetched just now"; `github_prs` = `gh pr list --state open --limit 10 --json ...`; `github_ci` = `gh run list --limit 5 --json ...`. JSON is validated (list of dicts); titles are fenced as untrusted. Env: GCM_INTERACTIVE=never, GH_PROMPT_DISABLED=1, GH_NO_UPDATE_NOTIFIER=1 (no credential pop-ups). All `reads_private`.
+- Prompt cannot-list now includes "video playback".
+- Live: lofi search opened the right results URL; "latest Marques Brownlee video" opened watch?v=mfmdXPT7nAM ("I Said Yes to Every Email for a Month! (Again)") as of 2026-10-21; "Open YouTube" used open_website; "pause the video" refused; school check_remote fetched for real (in sync); pharmacy: no open PRs; school: no Actions runs. Browser opens were recorded, not executed.
+- Checks: pytest 242 passed, 1 skipped; ruff and mypy clean.
+
 ## Known issues / watch list
 - Latency ~3.3 s per voice turn. Further options: end_silence 1.0 s (-0.2 s), first-clause TTS chunking (-0.3 s), STT on GPU (not needed now).
 - Model still adds soft offers ("Would you like me to...?") and sometimes markdown backticks/bold (speech cleaning strips markdown). Actions are now claimed only from tool results; offers are a prompt-tuning item.
@@ -236,4 +244,5 @@ Later milestones: M11 developer assistant, M12 integrations, M13 startup/polish.
 - [x] M10 user key + live test ("web search works")
 - [x] M11 developer assistant (code, tests, live model + real checks)
 - [x] M11 user live test ("works")
-- [ ] M12 integrations  <- resume here
+- [x] M12 integrations (code, tests, live model + real services)
+- [ ] M12 user live test  <- resume here

@@ -72,8 +72,10 @@ class TavilyClient:
     def __repr__(self) -> str:  # never expose the key in tracebacks or logs
         return "TavilyClient(key=***)"
 
-    def search(self, query: str, topic: Topic = "general") -> list[SearchResult]:
-        body = {
+    def search(
+        self, query: str, topic: Topic = "general", include_domains: list[str] | None = None
+    ) -> list[SearchResult]:
+        body: dict[str, object] = {
             "query": query,
             "topic": topic,
             "search_depth": "basic",  # 1 credit; "advanced" costs 2
@@ -81,6 +83,8 @@ class TavilyClient:
             "include_answer": False,  # Jarvis answers from the sources itself
             "include_raw_content": False,
         }
+        if include_domains:
+            body["include_domains"] = include_domains  # restrict mode is the API default
         try:
             resp = self._http.post(
                 SEARCH_URL, json=body, headers={"Authorization": f"Bearer {self._key}"}

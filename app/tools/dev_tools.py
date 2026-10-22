@@ -6,6 +6,7 @@ in tools.local.toml; the model only picks a project and a check name.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -27,7 +28,13 @@ MAX_OUTPUT_CHARS = 1500
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 # Hardening for git on any repo: no fsmonitor hook program, no lock files, never prompt.
 GIT_SAFE = ("-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false")
-GIT_ENV = {"GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"}
+GIT_ENV = {
+    "GIT_OPTIONAL_LOCKS": "0",
+    "GIT_TERMINAL_PROMPT": "0",
+    "GCM_INTERACTIVE": "never",  # Git Credential Manager: never pop up a login window
+    "GH_PROMPT_DISABLED": "1",
+    "GH_NO_UPDATE_NOTIFIER": "1",
+}
 
 
 @dataclass(frozen=True)
@@ -122,22 +129,24 @@ def build_dev_tools(
     runner: Runner = run_process,
     launcher: Launcher | None = None,
     git: str | None = None,
+    gh: str | None = None,
 ) -> list[Tool]:
     if not allow.projects:
         return []
     git_exe = git or shutil.which("git")
+    gh_exe = gh or shutil.which("gh")
     names = sorted(allow.projects)
     project_field = (_choice(names, "Which project"), ...)
 
-    def git_out(project: str, *args: str) -> str:
+    def git_out(project: str, *args: str, timeout_s: int = 30) -> str:
         if git_exe is None:
             raise ToolError("git is not installed or not on PATH.")
-        p = runner([git_exe, *GIT_SAFE, *args], allow.projects[project].path, 30)
+        p = runner([git_exe, *GIT_SAFE, *args], allow.projects[project].path, timeout_s)
         if p.code != 0:
             raise ToolError(f"git failed in {project}: {p.out.strip()[:200]}")
         return p.out
 
-    def git_status(args: Any) -> str:
+    def git_status(args: Any, fetched_now: bool = False) -> str:
         s = parse_status(
             git_out(
                 args.project, "status", "--porcelain=v2", "--branch", "--untracked-files=normal"
@@ -151,11 +160,15 @@ def build_dev_tools(
                 sync.append(f"{s['ahead']} commit(s) not pushed")
             if s["behind"]:
                 sync.append(f"{s['behind']} commit(s) to pull")
-            fetched = _last_fetch(allow.projects[args.project].path)
-            lines.append(
-                f"Compared with the copy of {s['upstream']} last fetched {fetched} "
-                "(GitHub itself was not checked): " + (", ".join(sync) if sync else "in sync") + "."
-            )
+            if fetched_now:
+                basis = f"Compared with {s['upstream']} on GitHub, fetched just now: "
+            else:
+                fetched = _last_fetch(allow.projects[args.project].path)
+                basis = (
+                    f"Compared with the copy of {s['upstream']} last fetched {fetched} "
+                    "(GitHub itself was not checked): "
+                )
+            lines.append(basis + (", ".join(sync) if sync else "in sync") + ".")
         else:
             lines.append("No upstream branch.")
         for key, label in (
@@ -268,4 +281,88 @@ def build_dev_tools(
                 reads_private=True,
             )
         )
+
+    def check_remote(args: Any) -> str:
+        # Fetch only updates remote-tracking refs; working files and branches are untouched.
+        git_out(args.project, "fetch", "--quiet", "--no-tags", "origin", timeout_s=60)
+        return git_status(args, fetched_now=True)
+
+    tools.append(
+        Tool(
+            "check_remote",
+            "Fetch the latest state from GitHub (changes no files) and then report the "
+            "project's git status. Use when asked whether a project is up to date with or "
+            "pushed to GitHub.",
+            "Check a project against GitHub right now (check_remote).",
+            _args_model("CheckRemoteArgs", project=project_field),
+            check_remote,
+            reads_private=True,
+        )
+    )
+    if gh_exe is None:
+        return tools
+
+    def gh_json(project: str, *args: str) -> list[dict[str, Any]]:
+        p = runner([gh_exe, *args], allow.projects[project].path, 30)
+        if p.code != 0:
+            raise ToolError(f"GitHub CLI failed for {project}: {p.out.strip()[:200]}")
+        try:
+            data = json.loads(p.out)
+        except ValueError as exc:
+            raise ToolError("GitHub CLI returned unreadable output.") from exc
+        if not isinstance(data, list):
+            raise ToolError("GitHub CLI returned unexpected output.")
+        return [d for d in data if isinstance(d, dict)]
+
+    def github_prs(args: Any) -> str:
+        prs = gh_json(
+            args.project, "pr", "list", "--state", "open", "--limit", "10",
+            "--json", "number,title,author,isDraft,updatedAt",
+        )  # fmt: skip
+        if not prs:
+            return f"{args.project} has no open pull requests on GitHub."
+        lines = [
+            f"#{p.get('number')} {str(p.get('title', ''))[:100]} by "
+            f"{(p.get('author') or {}).get('login', '?')}"
+            f"{' (draft)' if p.get('isDraft') else ''}, updated {str(p.get('updatedAt'))[:10]}"
+            for p in prs
+        ]
+        # Titles are written by other people: untrusted text.
+        return (
+            f"Open pull requests in {args.project}:\n<<<GITHUB\n" + "\n".join(lines) + "\nGITHUB>>>"
+        )
+
+    def github_ci(args: Any) -> str:
+        runs = gh_json(
+            args.project, "run", "list", "--limit", "5",
+            "--json", "workflowName,displayTitle,headBranch,status,conclusion,createdAt",
+        )  # fmt: skip
+        if not runs:
+            return f"{args.project} has no GitHub Actions runs."
+        lines = [
+            f"{r.get('workflowName')} on {r.get('headBranch')}: "
+            f"{r.get('conclusion') or r.get('status')} ({str(r.get('createdAt'))[:10]}) "
+            f"- {str(r.get('displayTitle', ''))[:80]}"
+            for r in runs
+        ]
+        return f"Latest CI runs in {args.project}:\n<<<GITHUB\n" + "\n".join(lines) + "\nGITHUB>>>"
+
+    tools += [
+        Tool(
+            "github_prs",
+            "List a project's open pull requests on GitHub. Read-only.",
+            "List open GitHub pull requests (github_prs).",
+            _args_model("GithubPrsArgs", project=project_field),
+            github_prs,
+            reads_private=True,
+        ),
+        Tool(
+            "github_ci",
+            "Show a project's latest GitHub Actions (CI) runs and whether they passed. Read-only.",
+            "Check GitHub Actions CI results (github_ci).",
+            _args_model("GithubCiArgs", project=project_field),
+            github_ci,
+            reads_private=True,
+        ),
+    ]
     return tools

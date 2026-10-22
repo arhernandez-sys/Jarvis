@@ -45,6 +45,11 @@ and run the checks you configured per project ("run the Jarvis tests"). Git is r
 fetch, commit, push or checkout), checks run without a shell and with a timeout, and a check
 marked `confirm = true` is only run after you say yes.
 
+Integrations: "search YouTube for X" opens YouTube's results page; "play X on YouTube" finds the
+best-matching video via Tavily and opens it (Jarvis can't pause or skip). "Is X up to date with
+GitHub?" runs `git fetch` (changes no files) before answering; "open pull requests" and "did CI
+pass" use the GitHub CLI (`gh`, already logged in), read-only.
+
 Wake-word privacy: with `--wake` the mic stays open, but audio is scored in memory and discarded; nothing is stored or sent. The pretrained hey_jarvis model is CC BY-NC-SA 4.0 (personal/non-commercial use only).
 
 Component tests:

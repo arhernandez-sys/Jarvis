@@ -21,11 +21,18 @@ from app.console_keys import KeyWatcher, default_key_source
 from app.conversation import Conversation, ToolCall, build_system_prompt
 from app.memory import MemoryStore, prompt_section
 from app.speech_text import sentences_from_chunks
-from app.tools.builtin import AllowlistError, build_registry, launch_detached, load_allowlist
+from app.tools.builtin import (
+    AllowlistError,
+    build_registry,
+    launch_detached,
+    load_allowlist,
+    open_url,
+)
 from app.tools.dev_tools import build_dev_tools
 from app.tools.memory_tools import build_memory_tools
 from app.tools.registry import Registry
 from app.tools.web_tools import WEB_TOOL, build_web_tools
+from app.tools.youtube_tools import build_youtube_tools
 from app.web import client_from_env
 
 HELP = (
@@ -284,6 +291,9 @@ def run(argv: list[str] | None = None) -> int:
     searcher = client_from_env() if settings.web_search else None
     if searcher:
         for tool in build_web_tools(searcher):
+            registry.register(tool)
+    if settings.web_search:  # YouTube also sends the query online
+        for tool in build_youtube_tools(open_url, searcher):
             registry.register(tool)
     summaries = [t.summary for t in registry.tools]
 

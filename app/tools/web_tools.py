@@ -14,7 +14,9 @@ WEB_TOOL = "web_search"
 
 
 class Searcher(Protocol):
-    def search(self, query: str, topic: Topic = "general") -> list[SearchResult]: ...
+    def search(
+        self, query: str, topic: Topic = "general", include_domains: list[str] | None = None
+    ) -> list[SearchResult]: ...
 
 
 class WebSearchArgs(BaseModel):
