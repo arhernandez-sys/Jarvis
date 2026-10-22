@@ -60,6 +60,8 @@ class Settings:
     tools_config: Path = PROJECT_ROOT / "tools.local.toml"
     # Long-term memory (facts the user asked Jarvis to remember). data/ is gitignored.
     memory_db: Path = PROJECT_ROOT / "data" / "jarvis.db"
+    # Web search (Tavily; key in TAVILY_API_KEY). Off = Jarvis never contacts the internet.
+    web_search: bool = True
 
     # Speech recognition. CPU int8 by default: the LLM leaves only ~0.8 GB VRAM free.
     # base.en measured 0.69 s/clip vs small.en 2.27 s with equal accuracy on test phrases;
@@ -104,6 +106,7 @@ class Settings:
             max_history_turns=_env_int("JARVIS_MAX_HISTORY_TURNS", defaults.max_history_turns),
             tools_config=Path(os.environ.get("JARVIS_TOOLS_CONFIG", defaults.tools_config)),
             memory_db=Path(os.environ.get("JARVIS_MEMORY_DB", defaults.memory_db)),
+            web_search=_env_bool("JARVIS_WEB_SEARCH", defaults.web_search),
             stt_model=os.environ.get("JARVIS_STT_MODEL", defaults.stt_model),
             stt_device=os.environ.get("JARVIS_STT_DEVICE", defaults.stt_device),
             stt_compute_type=os.environ.get("JARVIS_STT_COMPUTE_TYPE", defaults.stt_compute_type),

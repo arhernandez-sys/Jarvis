@@ -44,6 +44,12 @@ class Tool:
     confirm: Callable[[Any], str] | None = None
     # False for tools whose arguments are private (e.g. memory text): log field names only.
     log_args: bool = True
+    # Data-flow flags, enforced per user turn (see Registry.execute): a tool that reads
+    # the user's private data and one that sends data off the PC never run in the same
+    # turn, and an external tool runs at most once per turn. This stops injected web
+    # content from steering the model into leaking files or memories in a search query.
+    reads_private: bool = False
+    sends_external: bool = False
 
     def schema(self) -> dict[str, Any]:
         params = _strip_titles(self.args.model_json_schema())
@@ -118,8 +124,14 @@ class Registry:
     def __init__(self, tools: list[Tool] | None = None) -> None:
         self._tools: dict[str, Tool] = {}
         self.pending: Pending | None = None
+        self._read_private = False  # this turn
+        self._sent_external = False  # this turn
         for tool in tools or []:
             self.register(tool)
+
+    def begin_turn(self) -> None:
+        """Call once per user message, before the model's first tool call."""
+        self._read_private = self._sent_external = False
 
     def register(self, tool: Tool) -> None:
         if tool.name in self._tools:
@@ -149,6 +161,10 @@ class Registry:
             fields = sorted(".".join(map(str, e["loc"])) for e in exc.errors())
             audit.warning("tool call rejected: %s invalid args %s", name, fields)
             return ToolResult(False, f"Invalid arguments for {name}: {_describe(exc)}")
+        blocked = self._flow_violation(tool)
+        if blocked:
+            audit.warning("tool call blocked by data-flow rule: %s", name)
+            return ToolResult(False, blocked)
         if tool.confirm is not None:
             try:
                 question = tool.confirm(args)
@@ -182,8 +198,27 @@ class Registry:
             return ToolResult(True, "Cancelled. Nothing was changed.")
         return self._run(pending.tool, pending.args)
 
+    def _flow_violation(self, tool: Tool) -> str:
+        if tool.sends_external and self._sent_external:
+            return "Only one web search per request. Answer with the results you have."
+        if tool.sends_external and self._read_private:
+            return (
+                "Web search isn't allowed in the same request as reading files or memory, "
+                "to keep private data off the internet. Ask the user to make it a separate "
+                "request."
+            )
+        if tool.reads_private and self._sent_external:
+            return (
+                "Reading files or memory isn't allowed after a web search in the same "
+                "request. Ask the user to make it a separate request."
+            )
+        return ""
+
     def _run(self, tool: Tool, args: BaseModel) -> ToolResult:
         name = tool.name
+        # Marked before running: even a failed attempt may have sent or read data.
+        self._read_private |= tool.reads_private
+        self._sent_external |= tool.sends_external
         try:
             content = tool.run(args)
         except ToolError as exc:

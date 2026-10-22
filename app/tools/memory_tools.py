@@ -89,6 +89,7 @@ def build_memory_tools(store: MemoryStore, user_text: Callable[[], str]) -> list
             "Look up remembered facts (recall).",
             RecallArgs,
             recall,
+            reads_private=True,
             log_args=False,
         ),
         Tool(

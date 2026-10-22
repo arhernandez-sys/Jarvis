@@ -348,6 +348,7 @@ def build_registry(
                 f"List files in approved folders (list_files): {', '.join(names)}.",
                 _args_model("ListFilesArgs", folder=folder_field, subpath=(str, subpath)),
                 list_files,
+                reads_private=True,
             )
         )
         reg.register(
@@ -361,6 +362,7 @@ def build_registry(
                     path=(str, Field(min_length=1, description=FILE_PATH_HELP)),
                 ),
                 read_text_file,
+                reads_private=True,
             )
         )
     return reg

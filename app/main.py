@@ -24,6 +24,8 @@ from app.speech_text import sentences_from_chunks
 from app.tools.builtin import AllowlistError, build_registry, load_allowlist
 from app.tools.memory_tools import build_memory_tools
 from app.tools.registry import Registry
+from app.tools.web_tools import WEB_TOOL, build_web_tools
+from app.web import client_from_env
 
 HELP = (
     "Press Enter on an empty line to speak, or type a message. While Jarvis is talking: "
@@ -97,6 +99,8 @@ def respond(
     Returns the final reply (possibly partial if interrupted), or None if the model failed.
     """
     conversation.add_user(text)
+    if registry:
+        registry.begin_turn()
     parts: list[str] = []  # text of the current model round
     t0 = time.perf_counter()
     tools = registry.schemas() if registry else None
@@ -147,6 +151,7 @@ def respond(
     print()
     reply = "" if failed else "".join(parts).strip()
     conversation.end_turn(reply)
+    conversation.drop_tool_output(WEB_TOOL, "[web results used for the answer above; removed]")
     return None if failed else reply
 
 
@@ -272,11 +277,16 @@ def run(argv: list[str] | None = None) -> int:
     except sqlite3.Error as exc:
         print(f"[warning] Long-term memory unavailable ({exc}).")
         log.warning("memory unavailable: %s", type(exc).__name__)
+    searcher = client_from_env() if settings.web_search else None
+    if searcher:
+        for tool in build_web_tools(searcher):
+            registry.register(tool)
     summaries = [t.summary for t in registry.tools]
 
     def system_prompt() -> str:
         # Rebuilt every turn so newly saved or forgotten memories show up immediately.
-        return build_system_prompt(summaries, prompt_section(store) if store else None)
+        memory = prompt_section(store) if store else None
+        return build_system_prompt(summaries, memory, web=searcher is not None)
 
     brain = Brain(settings)
     try:
@@ -320,6 +330,10 @@ def run(argv: list[str] | None = None) -> int:
     print(f"\nJARVIS online ({settings.model}). Tools: {', '.join(registry.names)}.")
     if not settings.tools_config.exists():
         print(f"[note] No {settings.tools_config.name}; copy tools.example.toml to add apps.")
+    if settings.web_search and not searcher:
+        print("[note] Web search is off: TAVILY_API_KEY not set (python -m app.web --set-key).")
+    elif searcher:
+        print("[note] Web search queries are sent to Tavily (online).")
     if wake:
         print(f"{WAKE_HELP}\n{PRIVACY}\n")
     else:

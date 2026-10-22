@@ -31,6 +31,14 @@ Memory: say "remember that..." to save a short fact; it persists across sessions
 passwords/keys/card numbers, and asks "Shall I forget ...?" before deleting (answer yes/no).
 Memory text is never logged. Manage it directly with `uv run python -m app.memory [list | delete ID | clear]`.
 
+Web search (online, opt-out): uses the [Tavily](https://tavily.com) API (free tier: 1,000
+searches/month, no card). Create a key at tavily.com, then run
+`uv run python -m app.web --set-key` (hidden prompt; saved as the user env var `TAVILY_API_KEY`)
+and open a new terminal. Test with `uv run python -m app.web --search "Belize weather"`.
+Queries leave this PC; results are treated as untrusted. Per request, Jarvis does at most one
+search and never combines it with reading your files or memory. `JARVIS_WEB_SEARCH=false`
+turns it off completely.
+
 Wake-word privacy: with `--wake` the mic stays open, but audio is scored in memory and discarded; nothing is stored or sent. The pretrained hey_jarvis model is CC BY-NC-SA 4.0 (personal/non-commercial use only).
 
 Component tests:

@@ -61,20 +61,35 @@ Memory rules:
   question the tool gives you, and don't say it is forgotten.
 """
 
+WEB_RULES = """\
+Web rules:
+- Use web_search for current information (news, weather, prices, recent events, anything
+  that may have changed since your training). Don't search for things you can answer from
+  general knowledge or from the conversation.
+- Answer only from the results, briefly, and say which sites it came from ("according to
+  bbc.com..."). If the results don't answer the question, say so; never fill gaps by
+  guessing. You can't open links or read whole pages.
+- One search per request. It can't be combined with reading files or memory in the same
+  request.
+"""
+
 NO_TOOLS_CANNOT = (
     "open apps, read or write files, browse or search the web, check websites, read email "
     "or calendars, set reminders or timers, control devices"
 )
 TOOLS_CANNOT = (
-    "close apps, write, move or delete files, browse or search the web, read email or "
+    "close apps, write, move or delete files, {web}read email or "
     "calendars, set reminders or timers, control devices, run commands"
 )
 
 
-def build_system_prompt(tool_summaries: list[str] | None = None, memory: str | None = None) -> str:
+def build_system_prompt(
+    tool_summaries: list[str] | None = None, memory: str | None = None, web: bool = False
+) -> str:
     """Persona + an explicit, complete capability list generated from the tool registry.
 
     memory: the long-term memory section, or None when memory is not enabled.
+    web: whether the web_search tool is available.
     """
     lines = [*BASE_CAPABILITIES, *(tool_summaries or [])]
     caps = "\n".join(f"- {line}" for line in lines)
@@ -86,11 +101,16 @@ def build_system_prompt(tool_summaries: list[str] | None = None, memory: str | N
     forgets = "" if memory is not None else ", or remember anything after this session ends"
     no_notes = "" if memory is not None else " or offer to note things down"
     if tool_summaries:
+        cannot = TOOLS_CANNOT.format(
+            web="open web pages, " if web else "browse or search the web, "
+        )
         parts.append(TOOL_RULES)
-        parts.append(LIMITS.format(cannot=TOOLS_CANNOT + forgets, no_notes=no_notes))
+        parts.append(LIMITS.format(cannot=cannot + forgets, no_notes=no_notes))
     else:
         parts.append("You have NO tools yet.")
         parts.append(LIMITS.format(cannot=NO_TOOLS_CANNOT + forgets, no_notes=no_notes))
+    if web:
+        parts.append(WEB_RULES)
     if memory is not None:
         parts += [MEMORY_RULES, memory]
     return "\n".join(parts)
@@ -158,6 +178,14 @@ class Conversation:
             self._turns.pop()
             return
         self.add_assistant(reply or "(interrupted)")
+
+    def drop_tool_output(self, tool_name: str, placeholder: str) -> None:
+        """Replace finished results of tool_name with a placeholder. Used for web results:
+        the answer stays in history, but untrusted page text doesn't linger into later
+        turns (where injected instructions could act on them) or use up context."""
+        for m in self._turns:
+            if m.role == "tool" and m.tool_name == tool_name:
+                m.content = placeholder
 
     def discard_last_user(self) -> None:
         """Drop an unanswered user message (e.g. the model call failed)."""
