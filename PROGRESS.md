@@ -4,8 +4,8 @@
 > Update this file at the end of every step.
 
 ## Current milestone
-**Milestones 0-12 COMPLETE and user-verified (2026-10-21). Milestone 13 (startup/polish) implemented on branch `m13-polish`; waiting for the user's live test.**
-Last user confirmation: M12 YouTube + GitHub "works".
+**ALL MILESTONES M0-M13 COMPLETE and user-verified (2026-10-21). Next: enhancement backlog (user picks).**
+Last user confirmation: M13 startup/polish incl. hidden background mode "works".
 
 ## Handoff summary (paste into a new conversation)
 > Project Jarvis: a local-first voice assistant on Windows 11 (Ryzen 7 3700X, RTX 3070 8 GB, 32 GB RAM).
@@ -17,7 +17,8 @@ Last user confirmation: M12 YouTube + GitHub "works".
 > wake word, M8 computer control via a strict tool registry + tools.local.toml allowlist).
 > M9 explicit long-term memory (SQLite, data/jarvis.db). M10 web search via Tavily
 > (key in user env var TAVILY_API_KEY). M11 developer assistant ([projects] in tools.local.toml).
-> M12 YouTube + GitHub (gh) integrations. M13 startup/polish built on branch m13-polish, awaiting test.
+> M12 YouTube + GitHub (gh) integrations. M13 startup/polish (hidden background mode at sign-in).
+> All milestones done; enhancements are picked one at a time by the user.
 > Work one milestone at a time, test,
 > and wait for the user's confirmation. Feature branch, then ff-merge to main, then push (user-approved
 > for this repo). Never claim results that weren't observed.
@@ -37,12 +38,9 @@ uv run python -m app.memory list           # inspect/delete long-term memories
 Tool allowlist: `tools.local.toml` (gitignored; template `tools.example.toml`).
 
 ## Next action (when resuming)
-1. User live test of M13 on branch `m13-polish` (Jarvis now runs hidden: `enable --wake
-   --hidden`): long answer (audio starts sooner), "how do I reverse a list in Python" (code not
-   read aloud), no "let me know if..." spoken, sign out/in (hears "Jarvis online", no window),
-   `python -m app.startup stop` / `start` / `status`.
-2. If confirmed: ff-merge to main and push. All planned milestones are then done.
-After M13 (user asked 2026-10-21): enhancements are a post-milestone backlog, chosen by the
+All planned milestones (M0-M13) are done. Jarvis runs hidden at sign-in on this PC
+(`app.startup enable --wake --hidden`). Next: the user picks an enhancement from the backlog.
+Enhancements are a post-milestone backlog, chosen by the
 user one at a time with the same branch/test/confirm workflow. Ideas offered: faster replies
 (earlier streaming, GPU STT), reminders/timers, read-only calendar/email (OAuth), media keys
 (pause/skip/volume), Windows actions with confirmation, read-only Cane Pay/pharmacy queries via
@@ -213,7 +211,7 @@ Later milestones: M11 developer assistant, M12 integrations, M13 startup/polish.
 - Live: lofi search opened the right results URL; "latest Marques Brownlee video" opened watch?v=mfmdXPT7nAM ("I Said Yes to Every Email for a Month! (Again)") as of 2026-10-21; "Open YouTube" used open_website; "pause the video" refused; school check_remote fetched for real (in sync); pharmacy: no open PRs; school: no Actions runs. Browser opens were recorded, not executed.
 - Checks: pytest 242 passed, 1 skipped; ruff and mypy clean.
 
-## Milestone 13 results (verified by automated tests + real Kokoro/model measurements; user test pending)
+## Milestone 13 results (verified by automated tests + real measurements + user test)
 - Startup (`app/startup.py`): opt-in `enable --wake|--push-to-talk` (mode required, since an always-open mic is a privacy choice), `status`, `disable`. Writes `%APPDATA%\...\Startup\Jarvis.cmd` (per user, no admin, no registry/task) with the absolute uv path and `cd /d` to the repo. Refuses paths containing `" % ^` (cmd can't quote them safely). Never overwrites or deletes a Jarvis.cmd it didn't create (marker line). Tested by actually running a generated script through cmd.exe with a path containing a space. **Not enabled on this PC** (user's choice).
 - Boot: `wait_for_ollama` retries `brain.check()` every 2 s for up to 90 s on `OllamaUnreachable` (new BrainError subclass); a missing model still fails at once.
 - Logs: RotatingFileHandler 1 MB x 3 backups, utf-8 (tested with 3 MB of writes in a subprocess).
@@ -273,4 +271,5 @@ Later milestones: M11 developer assistant, M12 integrations, M13 startup/polish.
 - [x] M12 integrations (code, tests, live model + real services)
 - [x] M12 user live test ("works")
 - [x] M13 startup/polish (code, tests, real measurements)
-- [ ] M13 user live test  <- resume here
+- [x] M13 user live test ("works", hidden background mode)
+- [ ] Enhancement backlog (user picks)  <- resume here
