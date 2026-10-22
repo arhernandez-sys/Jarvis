@@ -4,8 +4,8 @@
 > Update this file at the end of every step.
 
 ## Current milestone
-**Milestones 0-11 COMPLETE and user-verified (2026-10-21). Milestone 12 (YouTube + GitHub integrations) implemented on branch `m12-integrations`; waiting for the user's live test.**
-Last user confirmation: M11 developer assistant "works".
+**Milestones 0-12 COMPLETE and user-verified (2026-10-21). Next: Milestone 13 startup/polish.**
+Last user confirmation: M12 YouTube + GitHub "works".
 
 ## Handoff summary (paste into a new conversation)
 > Project Jarvis: a local-first voice assistant on Windows 11 (Ryzen 7 3700X, RTX 3070 8 GB, 32 GB RAM).
@@ -17,7 +17,7 @@ Last user confirmation: M11 developer assistant "works".
 > wake word, M8 computer control via a strict tool registry + tools.local.toml allowlist).
 > M9 explicit long-term memory (SQLite, data/jarvis.db). M10 web search via Tavily
 > (key in user env var TAVILY_API_KEY). M11 developer assistant ([projects] in tools.local.toml).
-> M12 YouTube + GitHub (gh) integrations built on branch m12-integrations, awaiting user test.
+> M12 YouTube + GitHub (gh) integrations. Next: M13 startup/polish.
 > Work one milestone at a time, test,
 > and wait for the user's confirmation. Feature branch, then ff-merge to main, then push (user-approved
 > for this repo). Never claim results that weren't observed.
@@ -36,11 +36,10 @@ uv run python -m app.memory list           # inspect/delete long-term memories
 Tool allowlist: `tools.local.toml` (gitignored; template `tools.example.toml`).
 
 ## Next action (when resuming)
-1. User live test of M12 on branch `m12-integrations` (voice): "search YouTube for lofi",
-   "play the latest MKBHD video", "pause the video" (refused), "is the school project up to
-   date with GitHub", "open pull requests on pharmacy", "did CI pass on school".
-2. If confirmed: ff-merge to main and push. Then M13 startup/polish (autostart, latency,
-   soft-offer prompt tuning).
+Milestone 13 startup/polish: start with Windows (opt-in), wait for Ollama at boot, log
+rotation, drop filler endings ("Let me know if...") and lower first-audio latency.
+After M13 (user asked 2026-10-21): enhancements are a post-milestone backlog, chosen by the
+user one at a time with the same branch/test/confirm workflow.
 
 Later milestones: M11 developer assistant, M12 integrations, M13 startup/polish.
 
@@ -200,7 +199,7 @@ Later milestones: M11 developer assistant, M12 integrations, M13 startup/polish.
 - Local config added for jarvis (tests, lint), pharmacy (lint), school, ad-inovo. cane-payroll has no .git at its top level, so it was left out.
 - Checks: pytest 215 passed, 1 skipped; ruff and mypy clean.
 
-## Milestone 12 results (verified by automated tests + live model with real Tavily, git fetch and gh)
+## Milestone 12 results (verified by automated tests + live model with real services + user voice test)
 - YouTube (`app/tools/youtube_tools.py`): `youtube_search` opens `https://www.youtube.com/results?search_query=` + quote_plus(query); `play_youtube` calls Tavily with `include_domains=["youtube.com"]` (TavilyClient.search gained `include_domains`), extracts an 11-char video ID from watch?v= / youtu.be / shorts URLs on exact YouTube hosts only, and opens a **rebuilt** canonical `https://www.youtube.com/watch?v=ID` (no web URL is opened as given). With no video found it falls back to the results page. Both are `sends_external` (one per turn, never mixed with private reads), log_args=False, and refuse secret-looking queries. Registered only when JARVIS_WEB_SEARCH is on; play_youtube also needs the Tavily key.
 - GitHub (in dev_tools): `check_remote` = `git fetch --quiet --no-tags origin` (60 s) then status worded "on GitHub, fetched just now"; `github_prs` = `gh pr list --state open --limit 10 --json ...`; `github_ci` = `gh run list --limit 5 --json ...`. JSON is validated (list of dicts); titles are fenced as untrusted. Env: GCM_INTERACTIVE=never, GH_PROMPT_DISABLED=1, GH_NO_UPDATE_NOTIFIER=1 (no credential pop-ups). All `reads_private`.
 - Prompt cannot-list now includes "video playback".
@@ -245,4 +244,5 @@ Later milestones: M11 developer assistant, M12 integrations, M13 startup/polish.
 - [x] M11 developer assistant (code, tests, live model + real checks)
 - [x] M11 user live test ("works")
 - [x] M12 integrations (code, tests, live model + real services)
-- [ ] M12 user live test  <- resume here
+- [x] M12 user live test ("works")
+- [ ] M13 startup/polish  <- resume here
