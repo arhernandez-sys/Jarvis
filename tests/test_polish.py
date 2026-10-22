@@ -20,7 +20,7 @@ def test_enable_status_disable(tmp_path: Path) -> None:
     target = enable(wake=True, folder=tmp_path, uv=UV)
     text = target.read_bytes().decode("utf-8")
     assert target.name == FILE_NAME and MARKER in text
-    assert text.endswith(f'"{UV}" run python -m app.main --wake\r\n')
+    assert text.endswith(f'"{UV}" run python -m app.main --wake\r\nif errorlevel 1 pause\r\n')
     assert "hands-free" in status(tmp_path)
     enable(wake=False, folder=tmp_path, uv=UV)  # re-enable switches mode
     assert "push-to-talk" in status(tmp_path)
@@ -111,3 +111,50 @@ def test_log_file_rotates(tmp_path: Path) -> None:
     files = sorted(p.name for p in tmp_path.iterdir())
     assert files == ["jarvis.log", "jarvis.log.1", "jarvis.log.2", "jarvis.log.3"]
     assert all((tmp_path / f).stat().st_size <= 1_000_200 for f in files)
+
+
+# --- single instance / start now -------------------------------------------------------
+
+
+def test_single_instance_mutex() -> None:
+    import uuid
+
+    from app.single_instance import acquire
+
+    name = "Local\\JarvisTest" + uuid.uuid4().hex
+    assert acquire(name)
+    # A second process must be refused while this one holds the mutex.
+    code = f"from app.single_instance import acquire; print(acquire(r'{name}'))"
+    root = Path(__file__).resolve().parent.parent
+    out = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True)
+    assert out.stdout.strip() == "False"
+
+
+def test_mutex_is_released_when_the_holder_exits() -> None:
+    import uuid
+
+    name = "Local\\JarvisTest" + uuid.uuid4().hex
+    code = f"from app.single_instance import acquire; print(acquire(r'{name}'))"
+    root = Path(__file__).resolve().parent.parent
+    for _ in range(2):  # each process exits (even if it had crashed) and frees it
+        out = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True)
+        assert out.stdout.strip() == "True"
+
+
+def test_script_pauses_on_error(tmp_path: Path) -> None:
+    assert script(UV, tmp_path, wake=False).endswith("if errorlevel 1 pause\r\n")
+
+
+def test_enable_cli_starts_now_unless_told_not_to(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import app.startup as st
+
+    started: list[Path] = []
+    monkeypatch.setattr(st, "start_now", started.append)
+    monkeypatch.setattr(st, "startup_dir", lambda: tmp_path)
+    monkeypatch.setattr(st.shutil, "which", lambda name: str(UV))
+    assert st.main(["enable", "--push-to-talk", "--no-start"]) == 0
+    assert started == []
+    assert st.main(["enable", "--wake"]) == 0
+    assert started == [tmp_path / FILE_NAME]

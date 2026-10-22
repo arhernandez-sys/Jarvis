@@ -29,7 +29,7 @@ uv sync
 uv run python scripts/download_models.py   # checksum-verified models (Kokoro, openWakeWord)
 uv run python -m app.main                  # push-to-talk: Enter = speak, or type
 uv run python -m app.main --wake           # hands-free: "Hey Jarvis"; "go to sleep" exits
-uv run pytest -q; uv run ruff check .; uv run mypy   # checks (260 tests + 1 skipped)
+uv run pytest -q; uv run ruff check .; uv run mypy   # checks (264 tests + 1 skipped)
 uv run python -m app.startup status        # start-with-Windows (enable --wake|--push-to-talk, disable)
 uv run python -m app.web --set-key         # store Tavily key (hidden prompt); --search "q" to test
 uv run python -m app.memory list           # inspect/delete long-term memories
@@ -219,6 +219,11 @@ Later milestones: M11 developer assistant, M12 integrations, M13 startup/polish.
 - Logs: RotatingFileHandler 1 MB x 3 backups, utf-8 (tested with 3 MB of writes in a subprocess).
 - Speech: (a) **first clause early**: if the reply's first sentence passes 60 chars, speech starts at its first comma (after ≥20 chars). Measured with real Kokoro: 1.62 s vs 2.71 s synthesis, so **first audio ~1.1 s sooner** for long first sentences. (b) **Filler dropped** from speech and history ("Let me know if...", "Is there anything else...", "Feel free to...", "I hope this helps", "Enjoy!"); real questions ("Shall I...?", "Would you like...?") are kept. The console still shows the raw text. Persona rule added too. Real model: filler in 2/6 printed replies, 0/6 spoken. (c) **Code blocks are never read aloud**: the buffer doesn't split inside ``` and the spoken text says "The code is on screen."
 - Checks: pytest 260 passed, 1 skipped; ruff and mypy clean.
+
+## M13 fix: "enabled but Hey Jarvis does nothing" (user report, 2026-10-21)
+- Cause (verified): `enable` only wrote the Startup script, which runs at the next sign-in; no Jarvis process was running. The user (correctly) expected it to be live.
+- Fix: `enable` now also starts Jarvis immediately (`os.startfile` on the script; `--no-start` to skip). **Single instance** via a named mutex `Local\JarvisVoiceAssistant` (`app/single_instance.py`): a second start prints "already running" and exits 0 (two Jarvises would both answer and fight over the mic). Crashes are now logged (`log.exception("crashed")` in `__main__`), and the script ends with `if errorlevel 1 pause` so errors stay readable.
+- Verified for real: started via the script, log "session started ... wake=True voice_out=True" at 21:38:20; a second `app.main` was refused ("second instance refused" logged). The user's Startup file was regenerated with the pause line. pytest 264 passed, 1 skipped; ruff and mypy clean.
 
 ## Known issues / watch list
 - Latency ~3.3 s per voice turn (minus ~1.1 s on long first sentences since M13). Further options: end_silence 1.0 s (-0.2 s), STT on GPU (VRAM-limited).

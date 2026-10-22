@@ -52,7 +52,14 @@ def script(uv: Path, project: Path, wake: bool) -> str:
         f'cd /d "{_safe_for_cmd(project)}"\r\n'
         f'"{_safe_for_cmd(uv)}" run python -m app.main {args}'.rstrip()
         + "\r\n"
+        # Keep the window open after an error so the message can be read.
+        + "if errorlevel 1 pause\r\n"
     )
+
+
+def start_now(target: Path) -> None:
+    """Launch the startup script in its own console window, as Windows would at login."""
+    os.startfile(target)  # Windows-only API
 
 
 def enable(wake: bool, folder: Path | None = None, uv: Path | None = None) -> Path:
@@ -97,17 +104,22 @@ def main(argv: list[str]) -> int:
     mode = en.add_mutually_exclusive_group(required=True)
     mode.add_argument("--wake", action="store_true", help="hands-free; mic stays open")
     mode.add_argument("--push-to-talk", action="store_true", help="press Enter to speak")
+    en.add_argument("--no-start", action="store_true", help="don't also start Jarvis now")
     sub.add_parser("disable", help="stop starting Jarvis at login")
     sub.add_parser("status", help="show whether Jarvis starts at login")
     args = parser.parse_args(argv)
     try:
         if args.cmd == "enable":
             path = enable(wake=args.wake)
-            print(f"Enabled: {path}")
+            print(f"Enabled: Jarvis will start each time you sign in ({path}).")
             if args.wake:
                 print(
                     "Note: the microphone will be open (wake-word only) whenever you're logged in."
                 )
+            if not args.no_start:
+                start_now(path)
+                print("Started Jarvis now in a new window (if it was already running, that")
+                print("window just says so and closes).")
         elif args.cmd == "disable":
             print("Disabled." if disable() else "It wasn't enabled.")
         else:

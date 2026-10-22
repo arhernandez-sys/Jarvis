@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from logging.handlers import RotatingFileHandler
 from typing import Protocol
 
+from app import single_instance
 from app.brain import Brain, BrainError, OllamaUnreachable
 from app.config import Settings
 from app.console_keys import KeyWatcher, default_key_source
@@ -299,6 +300,10 @@ def run(argv: list[str] | None = None) -> int:
 
     settings = Settings.from_env()
     setup_logging(settings)
+    if not single_instance.acquire():
+        print("Jarvis is already running (look for its window). Not starting a second one.")
+        log.info("second instance refused")
+        return 0
     try:
         allow = load_allowlist(settings.tools_config)
         registry = build_registry(allow)
@@ -449,4 +454,9 @@ def run(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(run())
+    try:
+        sys.exit(run())
+    except Exception:
+        # Without this a crash only shows in the console window, which may be closed.
+        log.exception("crashed")
+        raise
