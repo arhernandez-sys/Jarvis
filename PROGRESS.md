@@ -4,8 +4,8 @@
 > Update this file at the end of every step.
 
 ## Current milestone
-**Milestone 8 (computer control) implemented and checked on branch `m8-computer-control`, 2026-10-21. Waiting for the user's live test before merge.**
-M0-M7 complete and user-verified. Last user confirmation: wake word "works now, Travis rejected".
+**Milestones 0-8 COMPLETE and user-verified (2026-10-21). Next: Milestone 9 memory.**
+Last user confirmation: M8 close-and-reopen fix "works".
 
 ## Handoff summary (paste into a new conversation)
 > Project Jarvis: a local-first voice assistant on Windows 11 (Ryzen 7 3700X, RTX 3070 8 GB, 32 GB RAM).
@@ -14,8 +14,8 @@ M0-M7 complete and user-verified. Last user confirmation: wake word "works now, 
 > think=False); faster-whisper base.en CPU int8 with Silero VAD endpointing; Kokoro TTS bm_george (CPU);
 > openWakeWord hey_jarvis + Whisper verifier (`--wake`, opt-in); Win32 console Enter/Esc interrupts.
 > Done and user-verified: M0-M7 (env, LLM, Python chat, mic+STT, voice to AI, TTS, natural conversation,
-> wake word). M8 computer control (strict tool registry, allowlist in tools.local.toml) built on
-> branch m8-computer-control, awaiting user test. Work one milestone at a time, test,
+> wake word, M8 computer control via a strict tool registry + tools.local.toml allowlist).
+> Next: M9 memory (SQLite). Work one milestone at a time, test,
 > and wait for the user's confirmation. Feature branch, then ff-merge to main, then push (user-approved
 > for this repo). Never claim results that weren't observed.
 
@@ -31,10 +31,14 @@ uv run pytest -q; uv run ruff check .; uv run mypy   # checks (131 tests + 1 ski
 Tool allowlist: `tools.local.toml` (gitignored; template `tools.example.toml`).
 
 ## Next action (when resuming)
-1. User live test of M8 (push-to-talk or `--wake`): "what time is it", "open VS Code", "open GitHub",
-   "is Steam running", "what's in my downloads", "read Jarvis/PROGRESS.md in repos", plus refusals
-   ("open Photoshop", "delete my downloads").
-2. If confirmed: ff-merge `m8-computer-control` to main and push. Then M9 memory (SQLite).
+Milestone 9: long-term memory (SQLite, stdlib sqlite3, `data/jarvis.db`, gitignored).
+1. Explicit only: the user says "remember that...", "what do you remember about...", "forget...".
+   Nothing is saved automatically from conversation.
+2. Tools in the registry: remember(fact), recall(query), forget(id or query) with confirmation
+   (first modifying tool, so the confirmation flow lands here), list memories.
+3. Parameterized SQL only; size limits per fact and in total; never store secrets (refuse
+   password/key-looking text); audit-log ids only, never memory text.
+4. Tests: CRUD, injection-safe queries, limits, secret refusal, forget needs confirmation.
 
 Later milestones: M9 memory (SQLite), M10 web research, M11 developer assistant, M12 integrations, M13 startup/polish.
 
@@ -191,4 +195,5 @@ Later milestones: M9 memory (SQLite), M10 web research, M11 developer assistant,
 - [x] M7 user live test 1 (Jarvis OK; Travis false-wakes, fixed with verifier)
 - [x] M7 user re-test with verifier ("works now, Travis rejected")
 - [x] M8 computer control (code, tests, live model check)
-- [ ] M8 user live test  <- resume here
+- [x] M8 user live test ("works", including reopen after a manual close)
+- [ ] M9 memory  <- resume here
