@@ -29,18 +29,18 @@ uv sync
 uv run python scripts/download_models.py   # checksum-verified models (Kokoro, openWakeWord)
 uv run python -m app.main                  # push-to-talk: Enter = speak, or type
 uv run python -m app.main --wake           # hands-free: "Hey Jarvis"; "go to sleep" exits
-uv run pytest -q; uv run ruff check .; uv run mypy   # checks (264 tests + 1 skipped)
-uv run python -m app.startup status        # start-with-Windows (enable --wake|--push-to-talk, disable)
+uv run pytest -q; uv run ruff check .; uv run mypy   # checks (272 tests + 1 skipped)
+uv run python -m app.startup status        # start-with-Windows: enable --wake --hidden | start | stop | disable
 uv run python -m app.web --set-key         # store Tavily key (hidden prompt); --search "q" to test
 uv run python -m app.memory list           # inspect/delete long-term memories
 ```
 Tool allowlist: `tools.local.toml` (gitignored; template `tools.example.toml`).
 
 ## Next action (when resuming)
-1. User live test of M13 on branch `m13-polish`: ask for something with a long first sentence
-   (audio should start sooner), "how do I reverse a list in Python" (code not read aloud),
-   check no "let me know if..." is spoken; optionally `python -m app.startup enable
-   --push-to-talk` (or --wake), log out and in, and confirm Jarvis starts.
+1. User live test of M13 on branch `m13-polish` (Jarvis now runs hidden: `enable --wake
+   --hidden`): long answer (audio starts sooner), "how do I reverse a list in Python" (code not
+   read aloud), no "let me know if..." spoken, sign out/in (hears "Jarvis online", no window),
+   `python -m app.startup stop` / `start` / `status`.
 2. If confirmed: ff-merge to main and push. All planned milestones are then done.
 After M13 (user asked 2026-10-21): enhancements are a post-milestone backlog, chosen by the
 user one at a time with the same branch/test/confirm workflow. Ideas offered: faster replies
@@ -224,6 +224,14 @@ Later milestones: M11 developer assistant, M12 integrations, M13 startup/polish.
 - Cause (verified): `enable` only wrote the Startup script, which runs at the next sign-in; no Jarvis process was running. The user (correctly) expected it to be live.
 - Fix: `enable` now also starts Jarvis immediately (`os.startfile` on the script; `--no-start` to skip). **Single instance** via a named mutex `Local\JarvisVoiceAssistant` (`app/single_instance.py`): a second start prints "already running" and exits 0 (two Jarvises would both answer and fight over the mic). Crashes are now logged (`log.exception("crashed")` in `__main__`), and the script ends with `if errorlevel 1 pause` so errors stay readable.
 - Verified for real: started via the script, log "session started ... wake=True voice_out=True" at 21:38:20; a second `app.main` was refused ("second instance refused" logged). The user's Startup file was regenerated with the pause line. pytest 264 passed, 1 skipped; ruff and mypy clean.
+
+## M13: hidden background mode (user request, 2026-10-21: "background service so the window doesn't appear")
+- Not a Windows service (deliberate): services run in session 0, without the user's mic/speaker consent, desktop (opening apps/browser), or `gh`/keyring credentials.
+- `enable --wake --hidden` writes `Startup\Jarvis.lnk` (WScript.Shell COM via PowerShell; all values passed as PowerShell single-quoted literals, tested with a folder named `it's $(evil) here`) targeting `.venv\Scripts\pythonw.exe -m app.main --background`, working dir = repo, Description = marker (ownership check before overwrite/delete). Enabling one mode removes the other (only Jarvis-made files).
+- `app.main --background`: forces --wake, rejects --text-only/--mute, sends stdout/stderr to os.devnull (prints contain conversation, so never to a file), says "Jarvis online." when ready, and **speaks startup failures** (bad allowlist, Ollama/model unavailable, no mic) since nobody sees them. A PID file `data/jarvis.pid` (gitignored) is written after the single-instance lock and removed on exit.
+- `startup start|stop|status`: stop = `taskkill /F` on the PID only if tasklist says it's still python(w).exe (PID reuse guard, tested with a cmd.exe holding the PID). Verified: killing the real interpreter also ends the venv pythonw launcher (no strays).
+- Live: stopped the console Jarvis, enabled hidden; the background Jarvis (pythonw PID 16204, MainWindowHandle 0 = no window) logged "session started ... keys=False" at 21:43:24 and spoke "Jarvis online"; **the user then used it** (wake confirmed, open_website youtube + youtube_search). `status` reports "hidden in the background ... Running now (PID 16204)".
+- Checks: pytest 272 passed, 1 skipped; ruff and mypy clean.
 
 ## Known issues / watch list
 - Latency ~3.3 s per voice turn (minus ~1.1 s on long first sentences since M13). Further options: end_silence 1.0 s (-0.2 s), STT on GPU (VRAM-limited).

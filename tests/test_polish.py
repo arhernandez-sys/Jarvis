@@ -158,3 +158,89 @@ def test_enable_cli_starts_now_unless_told_not_to(
     assert started == []
     assert st.main(["enable", "--wake"]) == 0
     assert started == [tmp_path / FILE_NAME]
+
+
+# --- hidden (background) mode -------------------------------------------------------------
+
+
+def test_hidden_mode_creates_marked_shortcut_and_switches_modes(tmp_path: Path) -> None:
+    from app.startup import LNK_MARKER, LNK_NAME, enabled_file, shortcut_description
+
+    enable(wake=True, folder=tmp_path, uv=UV)  # console mode first
+    link = enable(wake=True, folder=tmp_path, hidden=True, pythonw=UV)  # real .lnk via COM
+    assert link.name == LNK_NAME and link.exists()
+    assert shortcut_description(link) == LNK_MARKER
+    assert not (tmp_path / FILE_NAME).exists()  # only one way of starting
+    assert enabled_file(tmp_path) == link
+    assert "hidden in the background" in status(tmp_path)
+    enable(wake=True, folder=tmp_path, uv=UV)  # and back again
+    assert not link.exists() and (tmp_path / FILE_NAME).exists()
+    assert disable(tmp_path)
+    assert enabled_file(tmp_path) is None
+
+
+def test_hidden_needs_wake(tmp_path: Path) -> None:
+    with pytest.raises(StartupError, match="needs --wake"):
+        enable(wake=False, folder=tmp_path, hidden=True, pythonw=UV)
+
+
+def test_shortcut_paths_with_quotes_are_literal(tmp_path: Path) -> None:
+    from app.startup import shortcut_description, write_shortcut
+
+    folder = tmp_path / "it's $(evil) here"
+    folder.mkdir()
+    link = folder / "x.lnk"
+    write_shortcut(link, UV, "-m app.main --background", folder)
+    assert link.exists()
+    assert shortcut_description(link) == "Created by Jarvis (python -m app.startup)"
+
+
+def test_foreign_shortcut_is_not_deleted(tmp_path: Path) -> None:
+    from app.startup import LNK_NAME, _powershell, _ps_quote
+
+    link = tmp_path / LNK_NAME
+    _powershell(
+        f"$s = (New-Object -ComObject WScript.Shell).CreateShortcut({_ps_quote(str(link))}); "
+        f"$s.TargetPath = {_ps_quote(str(UV))}; $s.Save()"
+    )
+    with pytest.raises(StartupError, match="not deleting"):
+        disable(tmp_path)
+    assert link.exists()
+
+
+def test_running_pid_and_stop(tmp_path: Path) -> None:
+    from app.startup import running_pid, stop
+
+    pid_file = tmp_path / "jarvis.pid"
+    assert running_pid(pid_file) is None
+    pid_file.write_text("999999", encoding="utf-8")  # no such process
+    assert running_pid(pid_file) is None
+    assert not stop(pid_file) and not pid_file.exists()
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        pid_file.write_text(str(proc.pid), encoding="utf-8")
+        assert running_pid(pid_file) == proc.pid
+        assert stop(pid_file)
+        assert proc.wait(timeout=10) != 0 and not pid_file.exists()
+    finally:
+        proc.kill()
+
+
+def test_pid_of_a_non_python_process_is_not_trusted(tmp_path: Path) -> None:
+    from app.startup import running_pid
+
+    proc = subprocess.Popen(["cmd", "/c", "ping -n 30 127.0.0.1 >NUL"])
+    try:
+        pid_file = tmp_path / "jarvis.pid"
+        pid_file.write_text(str(proc.pid), encoding="utf-8")
+        assert running_pid(pid_file) is None  # PID reused by something else: never killed
+    finally:
+        proc.kill()
+
+
+@pytest.mark.parametrize("extra", [["--text-only"], ["--mute"]])
+def test_background_rejects_incompatible_flags(extra: list[str]) -> None:
+    from app.main import run
+
+    with pytest.raises(SystemExit):
+        run(["--background", *extra])

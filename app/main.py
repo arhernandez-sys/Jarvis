@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import re
 import sqlite3
 import sys
@@ -23,6 +24,7 @@ from app.console_keys import KeyWatcher, default_key_source
 from app.conversation import Conversation, ToolCall, build_system_prompt
 from app.memory import MemoryStore, prompt_section
 from app.speech_text import sentences_from_chunks, strip_filler
+from app.startup import PID_FILE
 from app.tools.builtin import (
     AllowlistError,
     build_registry,
@@ -294,7 +296,19 @@ def run(argv: list[str] | None = None) -> int:
     parser.add_argument("--wake", action="store_true", help="hands-free: say 'Hey Jarvis'")
     parser.add_argument("--text-only", action="store_true", help="disable the microphone")
     parser.add_argument("--mute", action="store_true", help="don't speak replies aloud")
+    parser.add_argument(
+        "--background",
+        action="store_true",
+        help="no console (started by pythonw at sign-in): hands-free, announces itself",
+    )
     args = parser.parse_args(argv)
+    if args.background:
+        if args.text_only or args.mute:
+            parser.error("--background is hands-free and spoken; no --text-only or --mute")
+        args.wake = True
+        # pythonw has no console: send prints nowhere (never to a file: they contain the
+        # conversation) so libraries that write to stdout/stderr can't crash.
+        sys.stdout = sys.stderr = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
     if args.wake and args.text_only:
         parser.error("--wake needs the microphone; don't combine it with --text-only")
 
@@ -304,6 +318,28 @@ def run(argv: list[str] | None = None) -> int:
         print("Jarvis is already running (look for its window). Not starting a second one.")
         log.info("second instance refused")
         return 0
+    write_pid_file()
+    try:
+        return _run(args, settings)
+    finally:
+        PID_FILE.unlink(missing_ok=True)
+
+
+def write_pid_file() -> None:
+    # Lets `python -m app.startup stop|status` find a windowless Jarvis.
+    PID_FILE.parent.mkdir(parents=True, exist_ok=True)
+    PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
+
+
+def announce_failure(settings: Settings, message: str) -> None:
+    """In the background nobody sees errors, so say them (best effort)."""
+    try:
+        build_speech(settings).say_stream([message])
+    except Exception:
+        log.warning("could not announce startup failure")
+
+
+def _run(args: argparse.Namespace, settings: Settings) -> int:
     try:
         allow = load_allowlist(settings.tools_config)
         registry = build_registry(allow)
@@ -312,6 +348,8 @@ def run(argv: list[str] | None = None) -> int:
     except AllowlistError as exc:
         print(f"[error] Tool allowlist is invalid: {exc}")
         log.error("allowlist invalid")
+        if args.background:
+            announce_failure(settings, "Jarvis couldn't start: the tools file has an error.")
         return 1
     turn_text = [""]  # the user's current message, for the remember tool's explicit-ask check
     store: MemoryStore | None = None
@@ -344,6 +382,8 @@ def run(argv: list[str] | None = None) -> int:
     except BrainError as exc:
         print(f"[error] {exc}")
         log.error("startup check failed")
+        if args.background:
+            announce_failure(settings, "Jarvis couldn't start: the Ollama model isn't available.")
         return 1
 
     # Any audio failure should degrade to text, not crash.
@@ -386,6 +426,16 @@ def run(argv: list[str] | None = None) -> int:
         print(f"{WAKE_HELP}\n{PRIVACY}\n")
     else:
         print(f"{HELP if ptt else TEXT_HELP}\n")
+    if args.background:
+        if not wake:  # no mic: nothing a windowless Jarvis can do
+            log.error("background mode without voice input; exiting")
+            announce_failure(settings, "Jarvis couldn't start: the microphone isn't available.")
+            return 1
+        if speech:
+            try:
+                speech.say_stream(["Jarvis online."])
+            except Exception:
+                log.warning("online announcement failed")
 
     listen_now = False  # set when the user interrupted speech with Enter
     while True:
