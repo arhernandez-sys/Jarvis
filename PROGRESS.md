@@ -30,7 +30,8 @@ uv sync
 uv run python scripts/download_models.py   # checksum-verified models (Kokoro, openWakeWord)
 uv run python -m app.main                  # push-to-talk: Enter = speak, or type
 uv run python -m app.main --wake           # hands-free: "Hey Jarvis"; "go to sleep" exits
-uv run pytest -q; uv run ruff check .; uv run mypy   # checks (283 tests + 1 skipped)
+uv run pytest -q; uv run ruff check .; uv run mypy   # checks (311 tests + 1 skipped)
+uv run python -m app.spotify setup         # connect Spotify (Premium); status | logout
 uv run python -m app.startup status        # start-with-Windows: enable --wake --hidden | start | stop | disable
 uv run python -m app.web --set-key         # store Tavily key (hidden prompt); --search "q" to test
 uv run python -m app.memory list           # inspect/delete long-term memories
@@ -40,10 +41,12 @@ Tool allowlist: `tools.local.toml` (gitignored; template `tools.example.toml`).
 ## Next action (when resuming)
 All planned milestones (M0-M13) are done. Jarvis runs hidden at sign-in on this PC
 (`app.startup enable --wake --hidden`).
-1. Enhancement 1 (user pick, 2026-10-21): media & volume control on branch `media-volume`.
-   User live test: "pause", "resume", "next song", "volume to 30", "louder", "mute"/"unmute",
-   "what's the volume". Restart the hidden Jarvis first (`app.startup stop` then `start`) so it
-   loads the new code. If confirmed: ff-merge to main, push, then the user picks the next one.
+1. Enhancement 1 (user pick, 2026-10-21): media & volume control + now playing + Spotify, on
+   branch `media-volume` (not merged; volume/media-key part not yet confirmed by the user).
+   User steps: `uv run python -m app.spotify setup` (Premium + own Spotify app), restart the
+   hidden Jarvis (`app.startup stop` then `start`), then test: "what's playing", "pause",
+   "resume", "next song", "volume to 30", "play Bad Bunny on Spotify", "play my <name>
+   playlist", "like this song". If confirmed: ff-merge to main, push, then the next pick.
 Enhancements are a post-milestone backlog, chosen by the
 user one at a time with the same branch/test/confirm workflow. Ideas offered: faster replies
 (earlier streaming, GPU STT), reminders/timers, read-only calendar/email (OAuth), media keys
@@ -243,6 +246,14 @@ Later milestones: M11 developer assistant, M12 integrations, M13 startup/polish.
 - Prompt cannot-list: "control devices or video playback" became "control other devices".
 - Real media-key presses are untested by me (they would toggle the user's playback); the user tests them.
 - Checks: pytest 283 passed, 1 skipped; ruff and mypy clean.
+
+## Enhancement 1b: now playing + Spotify (user request "connect spotify also allow him to see what im playing"; user chose Local + Web API)
+- **Now playing (local)**: `app/now_playing.py` uses Windows SMTC (GlobalSystemMediaTransportControlsSessionManager) via **pywinrt 3.2.1** (MIT; winrt-runtime, winrt-Windows.Media.Control, winrt-Windows.Foundation(+.Collections); cp312 win wheels). Real read on this PC: `SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify` (Store Spotify), 'CRAZYZ' by Fuerza Regida, paused. `media_key` was replaced by `media_control(action, app=any|spotify|browser)`: pause targets what is actually playing, play resumes what is paused, and it reports the real state after a 0.6 s settle; with no session it falls back to the media keys (and says nothing confirms the result). `now_playing` lists sessions. Titles are fenced as untrusted. Not `reads_private` (song titles; the data-flow rule still guards files/memory).
+- **Spotify Web API** (`app/spotify.py`, `app/tools/spotify_tools.py`), per the official docs read 2026-10-21: Feb 2026 Dev Mode requires the owner to have **Premium**; search limit max 10; library saves use `PUT /me/library {uris}`; redirect must be a loopback IP literal (`http://127.0.0.1:8765/callback`; localhost not allowed). PKCE S256 (RFC 7636 vector tested), `state` checked with compare_digest by a one-shot 127.0.0.1 server (the URL isn't logged). Refresh token **DPAPI-encrypted** (CryptProtectData, UI forbidden) at `data/spotify_token.bin`; client ID in `data/spotify.json`; both gitignored. Rotated refresh tokens are saved; 401 → one refresh + retry; PREMIUM_REQUIRED / NO_ACTIVE_DEVICE / 429 mapped; tokens never in messages or repr. Scopes: user-read-playback-state, user-modify-playback-state, user-read-currently-playing, playlist-read-private, user-library-modify.
+- Tools (registered only if set up and JARVIS_WEB_SEARCH is on): `spotify_play(query, kind)` (search limit 1 → PUT /me/player/play with uris/context_uri and a device_id: active device, else the Computer device; if none, opens `spotify:` and polls about 10 s) `sends_external`; `spotify_play_my_playlist(name)` (GET /me/playlists up to 200, difflib match **on this PC**, so the name is never sent) `reads_private`; `spotify_like_current`.
+- Live model (fake Spotify + fake sessions): 10/10 correct routing (now_playing; spotify_play artist/track/album; my playlist; like; media_control pause→Chrome (the playing one), resume→Spotify, skip, "pause the YouTube video" → app=browser). Known qwen3 wording issues: says "your 'my workout playlist'" instead of the real matched name, and once paraphrased "nothing was playing" as "is now paused".
+- **Not tested for real**: the Spotify login/API (needs the user's Premium + app) and real pause/skip on the user's players.
+- Checks: pytest 311 passed, 1 skipped; ruff and mypy clean.
 
 ## Known issues / watch list
 - Latency ~3.3 s per voice turn (minus ~1.1 s on long first sentences since M13). Further options: end_silence 1.0 s (-0.2 s), STT on GPU (VRAM-limited).

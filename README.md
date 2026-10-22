@@ -65,7 +65,16 @@ session without your mic, speakers or desktop.
 Media and volume: "pause", "resume", "next song", "previous track" press the Windows media keys
 (they act on whatever is playing: YouTube, Spotify...). "Volume to 30", "louder", "turn it down
 by 20", "mute", "what's the volume?" set the master volume of the default playback device.
-Muting also silences Jarvis's replies.
+Muting also silences Jarvis's replies. "What's playing?" reads Windows' media sessions (title,
+artist, app; local only), and pause/resume/skip act on the actual player (Spotify, a browser
+tab...), falling back to media keys.
+
+Spotify (optional; needs **Spotify Premium**, Spotify's rule for developer apps since Feb 2026):
+`uv run python -m app.spotify setup` walks you through creating your own app at
+developer.spotify.com (redirect URI `http://127.0.0.1:8765/callback`) and a one-time browser
+login (PKCE, no client secret). Then: "play Bad Bunny on Spotify", "play the album ...", "play
+my workout playlist" (matched locally), "like this song". The refresh token is encrypted with
+Windows DPAPI in `data/` (gitignored); `python -m app.spotify logout` removes it.
 
 Wake-word privacy: with `--wake` the mic stays open, but audio is scored in memory and discarded; nothing is stored or sent. The pretrained hey_jarvis model is CC BY-NC-SA 4.0 (personal/non-commercial use only).
 
