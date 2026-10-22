@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, create_model
 
 from app.tools.registry import Registry, Tool, ToolError
+from app.tools.windows import windowed_process_names
 
 TEXT_EXTENSIONS = frozenset({
     ".txt", ".md", ".log", ".csv", ".json", ".toml", ".yaml", ".yml", ".ini", ".py", ".js",
@@ -174,6 +175,7 @@ def _args_model(name: str, **fields: Any) -> type[BaseModel]:
 Launcher = Callable[[list[str]], None]
 Opener = Callable[[str], None]
 ProcessLister = Callable[[str], bool]
+WindowLister = Callable[[], set[str]]
 
 
 def launch_detached(argv: list[str]) -> None:
@@ -211,6 +213,7 @@ def build_registry(
     launcher: Launcher = launch_detached,
     opener: Opener = open_url,
     is_running: ProcessLister = process_running,
+    windows: WindowLister = windowed_process_names,
     now: Callable[[], datetime] = lambda: datetime.now().astimezone(),
 ) -> Registry:
     reg = Registry()
@@ -242,16 +245,25 @@ def build_registry(
             return f"Started {args.app}."
 
         def app_running(args: Any) -> str:
+            # Many apps keep running after their window is closed, so "open" means a
+            # visible window; a process alone is reported as background-only.
+            image = allow.apps[args.app].process
             try:
-                running = is_running(allow.apps[args.app].process)
+                if image.lower() in windows():
+                    return f"{args.app} is open (it has a window on screen)."
+                running = is_running(image)
             except (OSError, subprocess.SubprocessError) as exc:
-                raise ToolError("The process list could not be read.") from exc
-            return f"{args.app} is {'running' if running else 'not running'}."
+                raise ToolError("The running apps could not be read.") from exc
+            if running:
+                return f"{args.app} has no open window; only background processes are running."
+            return f"{args.app} is not running."
 
         reg.register(
             Tool(
                 "open_app",
-                "Start one of the user's approved desktop apps.",
+                "Start one of the user's approved desktop apps. Always call this when the "
+                "user asks to open an app, even if it was opened earlier: they may have "
+                "closed it since. Opening an app that is already open is harmless.",
                 f"Open approved apps (open_app): {', '.join(names)}.",
                 _args_model("OpenAppArgs", app=app_field),
                 open_app,
@@ -260,8 +272,9 @@ def build_registry(
         reg.register(
             Tool(
                 "is_app_running",
-                "Check whether one of the approved apps is currently running.",
-                "Check whether one of those apps is running (is_app_running).",
+                "Check right now whether an approved app has a window open, is only "
+                "running in the background, or is not running.",
+                "Check whether one of those apps is open (is_app_running).",
                 _args_model("AppRunningArgs", app=app_field),
                 app_running,
             )

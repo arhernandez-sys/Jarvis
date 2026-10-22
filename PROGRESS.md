@@ -26,7 +26,7 @@ uv sync
 uv run python scripts/download_models.py   # checksum-verified models (Kokoro, openWakeWord)
 uv run python -m app.main                  # push-to-talk: Enter = speak, or type
 uv run python -m app.main --wake           # hands-free: "Hey Jarvis"; "go to sleep" exits
-uv run pytest -q; uv run ruff check .; uv run mypy   # checks (127 tests + 1 skipped)
+uv run pytest -q; uv run ruff check .; uv run mypy   # checks (131 tests + 1 skipped)
 ```
 Tool allowlist: `tools.local.toml` (gitignored; template `tools.example.toml`).
 
@@ -153,6 +153,13 @@ Later milestones: M9 memory (SQLite), M10 web research, M11 developer assistant,
 - Live (real qwen3:8b, launches recorded rather than executed): correct tool and args for time, open VS Code, open GitHub, Steam running, list downloads, read Jarvis/PROGRESS.md (after a path-help fix). Refused without tool calls: Photoshop, C:\Windows\win.ini, reminder, delete downloads, web search. Real side effects: Notepad launched via the registry, detected running, then closed (it wasn't open before). `.env` refused as a secret.
 - Audit: logger `jarvis.tools` in jarvis.log records tool name, validated args (which include file paths) and ok/failed, never contents.
 - Checks: pytest 127 passed, 1 skipped (symlink test needs Developer Mode; the junction escape test passes). ruff and mypy clean.
+
+## M8 fix: "already open" after the user closed the app (user report, 2026-10-21)
+- User: opened an app via Jarvis, closed it manually, asked again, Jarvis said it was already open.
+- Not reproducible as a history problem (16/16 repeat requests called a tool). Real cause, measured: closing the window leaves processes running (at the time: msedge 5 processes / 0 windows, steam 1 / 0, Code 14 / 1). The tasklist-only check truthfully said "running", and the model read that as "open".
+- Fix: `app/tools/windows.py` lists processes with a **visible, unowned, titled, non-cloaked top-level window** (EnumWindows via ctypes; Store apps resolved through ApplicationFrameHost's child window). `is_app_running` now reports open / "no open window; only background processes" / not running. `open_app` always launches (its description and a new prompt rule: never answer from earlier tool results, never refuse to open because it seemed open). Diagnostic: `uv run python -m app.tools.windows`.
+- Live (real model, real Notepad launches and closes, 3 runs): 9/9 open requests after a manual close produced a Notepad window; "Is Notepad open?" correctly "not running"; Edge correctly "background only"; Chrome correctly "open". pytest 131 passed, 1 skipped; ruff and mypy clean.
+- Seen in that run: the model offered to "bring Edge to the foreground", which it can't do (soft-offer issue below).
 
 ## Known issues / watch list
 - Latency ~3.3 s per voice turn. Further options: end_silence 1.0 s (-0.2 s), first-clause TTS chunking (-0.3 s), STT on GPU (not needed now).

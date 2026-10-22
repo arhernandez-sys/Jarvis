@@ -25,6 +25,8 @@ class Recorder:
         self.launched: list[list[str]] = []
         self.opened: list[str] = []
         self.checked: list[str] = []
+        self.windows = {"notepad.exe"}
+        self.background = {"notepad.exe"}
 
     def launch(self, argv: list[str]) -> None:
         self.launched.append(argv)
@@ -34,7 +36,10 @@ class Recorder:
 
     def running(self, image: str) -> bool:
         self.checked.append(image)
-        return image == "notepad.exe"
+        return image in self.background
+
+    def windowed(self) -> set[str]:
+        return self.windows
 
 
 @pytest.fixture
@@ -67,6 +72,7 @@ def make(root: Path, rec: Recorder) -> Registry:
         launcher=rec.launch,
         opener=rec.open,
         is_running=rec.running,
+        windows=rec.windowed,
         now=lambda: datetime(2026, 10, 21, 15, 42),
     )
 
@@ -149,10 +155,39 @@ def test_launch_failure_is_reported(root: Path) -> None:
     assert "could not be started" in result.content
 
 
-def test_is_app_running_checks_image_name(root: Path, rec: Recorder) -> None:
+def test_app_with_a_window_is_open(root: Path, rec: Recorder) -> None:
     result = make(root, rec).execute("is_app_running", {"app": "notepad"})
-    assert result.ok and result.content == "notepad is running."
+    assert result.ok and result.content.startswith("notepad is open")
+
+
+def test_closed_window_with_background_process_is_not_called_open(
+    root: Path, rec: Recorder
+) -> None:
+    rec.windows = set()  # user closed the window; e.g. Edge/Steam keep running
+    result = make(root, rec).execute("is_app_running", {"app": "notepad"})
+    assert result.ok
+    assert "no open window" in result.content
     assert rec.checked == ["notepad.exe"]
+
+
+def test_app_not_running(root: Path, rec: Recorder) -> None:
+    rec.windows, rec.background = set(), set()
+    result = make(root, rec).execute("is_app_running", {"app": "notepad"})
+    assert result.content == "notepad is not running."
+
+
+def test_open_app_launches_even_if_already_open(root: Path, rec: Recorder) -> None:
+    reg = make(root, rec)
+    assert reg.execute("open_app", {"app": "notepad"}).ok
+    assert reg.execute("open_app", {"app": "notepad"}).ok
+    assert len(rec.launched) == 2
+
+
+def test_windowed_process_names_runs_on_this_desktop() -> None:
+    from app.tools.windows import windowed_process_names
+
+    names = windowed_process_names()
+    assert all(n == n.lower() and n.endswith(".exe") for n in names)
 
 
 def test_open_website_uses_configured_url(root: Path, rec: Recorder) -> None:
