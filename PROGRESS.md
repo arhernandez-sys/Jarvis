@@ -4,8 +4,8 @@
 > Update this file at the end of every step.
 
 ## Current milestone
-**Milestones 0-9 COMPLETE and user-verified (2026-10-21). Milestone 10 (web search, Tavily) implemented on branch `m10-web-research`; needs the user's API key + live test.**
-Last user confirmation: M8 close-and-reopen fix "works".
+**Milestones 0-10 COMPLETE and user-verified (2026-10-21). Next: Milestone 11 developer assistant.**
+Last user confirmation: M10 "web search works" (with their Tavily key).
 
 ## Handoff summary (paste into a new conversation)
 > Project Jarvis: a local-first voice assistant on Windows 11 (Ryzen 7 3700X, RTX 3070 8 GB, 32 GB RAM).
@@ -15,8 +15,8 @@ Last user confirmation: M8 close-and-reopen fix "works".
 > openWakeWord hey_jarvis + Whisper verifier (`--wake`, opt-in); Win32 console Enter/Esc interrupts.
 > Done and user-verified: M0-M7 (env, LLM, Python chat, mic+STT, voice to AI, TTS, natural conversation,
 > wake word, M8 computer control via a strict tool registry + tools.local.toml allowlist).
-> M9 explicit long-term memory (SQLite, data/jarvis.db). M10 web search via Tavily built on branch
-> m10-web-research (key in user env var TAVILY_API_KEY), awaiting user key + test.
+> M9 explicit long-term memory (SQLite, data/jarvis.db). M10 web search via Tavily
+> (key in user env var TAVILY_API_KEY). Next: M11 developer assistant.
 > Work one milestone at a time, test,
 > and wait for the user's confirmation. Feature branch, then ff-merge to main, then push (user-approved
 > for this repo). Never claim results that weren't observed.
@@ -35,11 +35,11 @@ uv run python -m app.memory list           # inspect/delete long-term memories
 Tool allowlist: `tools.local.toml` (gitignored; template `tools.example.toml`).
 
 ## Next action (when resuming)
-1. User: create a Tavily key, run `uv run python -m app.web --set-key` in their own terminal,
-   open a new terminal, run `uv run python -m app.web --search "Belize weather"`, then test by
-   voice (weather, news, a fact question that needs no search, "read X then search it" =
-   refused). I have NOT run a real Tavily request (no key on this machine).
-2. If confirmed: ff-merge `m10-web-research` to main and push. Then M11 developer assistant.
+1. Open user question: YouTube search/play. Not in any milestone so far (open_website only opens
+   the exact allowlisted URL). Proposed small add-on (user to decide): youtube_search (opens the
+   YouTube results page for a query) and play_youtube (Tavily search restricted to youtube.com,
+   open the first watch?v=<11-char id> URL, validated by regex). Otherwise it belongs in M12.
+2. Then M11 developer assistant.
 
 Later milestones: M11 developer assistant, M12 integrations, M13 startup/polish.
 
@@ -177,7 +177,7 @@ Later milestones: M11 developer assistant, M12 integrations, M13 startup/polish.
 - Checks: pytest 171 passed, 1 skipped; ruff and mypy clean.
 - The secret-guard hook blocked a test file containing a fake Stripe-style key; the test fakes are now assembled at runtime (no real secret involved).
 
-## Milestone 10 results (verified by automated tests + live model with canned results; real API untested)
+## Milestone 10 results (verified by automated tests + live model; real API confirmed by the user)
 - Provider: **Tavily**, chosen by the user over Brave (card required, $5 credit), self-hosted SearXNG (needs WSL2 + Docker, neither installed) and unofficial DuckDuckGo scraping. Official docs (docs.tavily.com, read 2026-10-21): `POST https://api.tavily.com/search`, `Authorization: Bearer tvly-...`, basic depth = 1 credit, 1,000 free credits/month, no card. Errors: 401 key, 429 rate limit, 432 plan limit, 433 PAYG limit.
 - `app/web.py` TavilyClient on existing httpx (no SDK dependency): basic depth, 5 results, no Tavily answer (Jarvis answers from sources), 15 s timeout. The response is validated with pydantic and only title/url/content/published_date are read; non-http(s) URLs are dropped; snippets are capped at 500 chars. Errors map to safe messages. **The key is never in Settings, logs, error messages or repr**; it lives only in the `TAVILY_API_KEY` user env var. `--set-key` uses getpass + winreg (HKCU\Environment) so it never passes through a command line or shell history. `JARVIS_WEB_SEARCH=false` disables all internet use.
 - `web_search` tool: query 2-200 chars, topic general/news, refuses secret-looking queries (reuses memory's `looks_secret`), log_args=False (queries aren't logged). Results are fenced `<<<WEB ... WEB>>>` with an untrusted-content note.
@@ -222,4 +222,5 @@ Later milestones: M11 developer assistant, M12 integrations, M13 startup/polish.
 - [x] M9 memory (code, tests, live model check)
 - [x] M9 user live test ("works")
 - [x] M10 web search (code, mocked-HTTP tests, live model with canned results)
-- [ ] M10 user key + live test  <- resume here
+- [x] M10 user key + live test ("web search works")
+- [ ] M11 developer assistant  <- resume here
