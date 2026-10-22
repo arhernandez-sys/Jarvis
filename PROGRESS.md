@@ -30,7 +30,7 @@ uv sync
 uv run python scripts/download_models.py   # checksum-verified models (Kokoro, openWakeWord)
 uv run python -m app.main                  # push-to-talk: Enter = speak, or type
 uv run python -m app.main --wake           # hands-free: "Hey Jarvis"; "go to sleep" exits
-uv run pytest -q; uv run ruff check .; uv run mypy   # checks (311 tests + 1 skipped)
+uv run pytest -q; uv run ruff check .; uv run mypy   # checks (355 tests + 1 skipped)
 uv run python -m app.spotify setup         # connect Spotify (Premium); status | logout
 uv run python -m app.startup status        # start-with-Windows: enable --wake --hidden | start | stop | disable
 uv run python -m app.web --set-key         # store Tavily key (hidden prompt); --search "q" to test
@@ -42,8 +42,10 @@ Tool allowlist: `tools.local.toml` (gitignored; template `tools.example.toml`).
 All planned milestones (M0-M13) are done. Jarvis runs hidden at sign-in on this PC
 (`app.startup enable --wake --hidden`).
 Enhancement 1 (media, volume, now playing, Spotify) is done and user-verified ("works").
-Next: the user is deciding between a deep dive on the developer assistant or opening any
-installed app (not just the allowlist).
+1. Enhancement 2 (user pick over the developer deep dive, 2026-10-21): open any installed app,
+   on branch `open-any-app`. User test: "open Excel/Discord/Blender/Settings", "open the
+   terminal" (blocked), "open Photoshop" (not installed), "is X open", "close X" then yes/no.
+   If confirmed: ff-merge, push. The developer deep dive is the likely next pick.
 Enhancements are a post-milestone backlog, chosen by the
 user one at a time with the same branch/test/confirm workflow. Ideas offered: faster replies
 (earlier streaming, GPU STT), reminders/timers, read-only calendar/email (OAuth), media keys
@@ -252,6 +254,14 @@ Later milestones: M11 developer assistant, M12 integrations, M13 startup/polish.
 - **Not tested for real**: the Spotify login/API (needs the user's Premium + app) and real pause/skip on the user's players.
 - Checks: pytest 311 passed, 1 skipped; ruff and mypy clean.
 
+## Enhancement 2: open any installed app (automated tests + real launch/close + live model; user test pending)
+- `app/tools/app_catalog.py`: catalog from `Get-StartApps` (195 apps on this PC), loaded on first use, refreshed after 10 min or when a name isn't found (new installs). Launch = `explorer.exe shell:AppsFolder\<AppID>` (argument list, no args to the app; the AppID always comes from Windows, the model only gives a name). Matching: strip leading verbs ("open the..."), a few aliases (vs code, explorer, chrome), normalized exact name > all spoken words in name > difflib ≥0.85 ("photoshop" no longer matches "Photos" as it did at 0.75; "discrod" still finds Discord). Ambiguous → "ask the user which one" (exact spoken name wins, e.g. Outlook over Outlook (classic)).
+- **Blocked by default** (40 of 195 here): shells/terminals (cmd, PowerShell incl. ISE/x86/VS dev, Windows Terminal, Git Bash/CMD, WSL distros), Registry Editor, mmc/admin consoles (Services, Task Scheduler, Computer Management, Event Viewer, Windows Tools...), DB/language prompts (MySQL/MariaDB command line, psql, Python, Node REPL, IDLE), installers and **uninstallers**. Matched by name parts, the exe at the end of desktop AppIDs, and Terminal/PowerShell AppIDs. `[launcher] allow/block` override by exact name; `enabled = false` restores allowlist-only behaviour.
+- `app/tools/app_tools.py`: one `open_app(app: str ≤60)` (the `[apps]` allowlist first, then the catalog), `is_app_running` (visible window, matched by program path), `close_app` (**confirmation required**; sends WM_CLOSE to the app's visible windows: never kills, save prompts still appear). Path matching: desktop exe basename, Office `Microsoft.Office.X.EXE.15`, Store apps by `\WindowsApps\<name>_*__<publisher>\` (`windows.py` now returns full program paths). Apps whose ID doesn't reveal a program (e.g. Discord's squirrel ID) can be opened but not closed/checked, and Jarvis says so.
+- Prompt: "close apps" removed from the cannot-list; the M8 rule "apps not in the lists are not approved" (which made qwen3 refuse Photoshop from memory with the wrong reason) became "for any app request, call the app tool every time".
+- Real: Calculator (Store) launched via the catalog → window detected by package path → close request → gone. Live model (real catalog, fake launch/close): open Excel/Discord/Blender/Settings/VS Code/Teams correct; terminal/command prompt → blocked message; Photoshop → "couldn't find an installed app"; "is Excel open"; "close Excel" → asks, "yes" settled in code → closed only Excel.
+- Checks: pytest 355 passed, 1 skipped; ruff and mypy clean.
+
 ## Known issues / watch list
 - Latency ~3.3 s per voice turn (minus ~1.1 s on long first sentences since M13). Further options: end_silence 1.0 s (-0.2 s), STT on GPU (VRAM-limited).
 - Model still adds real-question offers ("Would you like me to...?"), sometimes for things it can't do; pure filler is now dropped from speech (M13). Markdown is stripped from speech.
@@ -295,4 +305,5 @@ Later milestones: M11 developer assistant, M12 integrations, M13 startup/polish.
 - [x] M13 user live test ("works", hidden background mode)
 - [x] Enhancement 1: media & volume control (code, tests, real Core Audio, live model)
 - [x] Enhancement 1 user live test ("works", incl. Spotify)
-- [ ] Next enhancement (user deciding)  <- resume here
+- [x] Enhancement 2: open any installed app (code, tests, real launch/close, live model)
+- [ ] Enhancement 2 user live test  <- resume here

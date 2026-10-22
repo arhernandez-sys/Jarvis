@@ -26,6 +26,13 @@ app is running, list those folders and read text files in them (never `.env`, ke
 secret-looking files). Nothing outside the allowlist, no shell commands, no writes or deletes.
 Tool calls are audit-logged (tool name, arguments, ok/failed; never file contents).
 
+Any app: "open Excel / Discord / Blender / Settings" works for every app in your Start menu
+(`[apps]` entries are checked first), launched like the Start menu does, without arguments.
+Shells, terminals, Registry Editor, admin consoles, database/language prompts and uninstallers
+are blocked; unblock one in `tools.local.toml` with `[launcher] allow = ["Terminal"]`.
+"Close Excel" asks you first and then politely closes its windows (the app can still ask to
+save; nothing is force-killed). "Is Teams open?" checks for a visible window.
+
 Memory: say "remember that..." to save a short fact; it persists across sessions in
 `data/jarvis.db` (gitignored, this PC only). Jarvis saves only when you explicitly ask, refuses
 passwords/keys/card numbers, and asks "Shall I forget ...?" before deleting (answer yes/no).

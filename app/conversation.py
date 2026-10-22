@@ -36,8 +36,10 @@ Tool rules:
 - Earlier tool results are out of date: the user opens and closes apps and changes files
   outside of you. Never answer from an earlier result; call the tool again. When asked to
   open an app, call open_app straight away, never refuse because it seemed open before.
-- Only open, check or read what the user actually asked for. Apps, sites and folders not
-  in the lists above are not approved; say so instead of guessing.
+- Only open, check or read what the user actually asked for. Websites and folders not in
+  the lists above are not approved; say so instead of guessing. For any app request, call
+  the app tool every time and report its answer; never decide from memory that an app is
+  missing or blocked.
 """
 
 LIMITS = """\
@@ -79,7 +81,7 @@ NO_TOOLS_CANNOT = (
     "or calendars, set reminders or timers, control devices"
 )
 TOOLS_CANNOT = (
-    "close apps, write, move or delete files, {web}read email or "
+    "write, move or delete files, {web}read email or "
     "calendars, set reminders or timers, control other devices, commit, push, pull "
     "or change git "
     "branches, run any command other than the configured project checks"

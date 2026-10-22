@@ -27,12 +27,15 @@ from app.speech_text import sentences_from_chunks, strip_filler
 from app.spotify import SpotifyClient
 from app.spotify import Store as SpotifyStore
 from app.startup import PID_FILE
+from app.tools.app_catalog import AppCatalog
+from app.tools.app_tools import build_app_tools
 from app.tools.builtin import (
     AllowlistError,
     build_registry,
     launch_detached,
     load_allowlist,
     open_url,
+    process_running,
 )
 from app.tools.dev_tools import build_dev_tools
 from app.tools.media_tools import build_media_tools
@@ -346,7 +349,14 @@ def announce_failure(settings: Settings, message: str) -> None:
 def _run(args: argparse.Namespace, settings: Settings) -> int:
     try:
         allow = load_allowlist(settings.tools_config)
-        registry = build_registry(allow)
+        launcher_on = allow.launcher.enabled
+        registry = build_registry(allow, app_launcher=launcher_on)
+        if launcher_on:
+            catalog = AppCatalog(allow=allow.launcher.allow, block=allow.launcher.block)
+            for tool in build_app_tools(
+                allow, catalog, launcher=launch_detached, is_running=process_running
+            ):
+                registry.register(tool)
         for tool in build_dev_tools(allow, launcher=launch_detached):
             registry.register(tool)
     except AllowlistError as exc:
