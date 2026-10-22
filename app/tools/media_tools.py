@@ -8,13 +8,16 @@ Volume uses the Core Audio IAudioEndpointVolume COM interface through ctypes.
 from __future__ import annotations
 
 import ctypes
+import logging
 from ctypes import POINTER, byref, c_float, c_int, c_uint, c_void_p
 from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.now_playing import BROWSERS, Action, MediaSession, SmtcMedia, settle
 from app.tools.registry import Tool, ToolError
 
+log = logging.getLogger(__name__)
 VK = {"play_pause": 0xB3, "next": 0xB0, "previous": 0xB1, "stop": 0xB2}
 KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP = 0x0001, 0x0002
 
@@ -154,10 +157,18 @@ class _Args(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class MediaKeyArgs(_Args):
-    action: Literal["play_pause", "next", "previous", "stop"] = Field(
-        description="play_pause toggles: it pauses if playing and resumes if paused"
+class MediaControlArgs(_Args):
+    action: Literal["pause", "play", "next", "previous", "stop"] = Field(
+        description="pause; play (= resume/unpause); next (= skip); previous (= go back); stop"
     )
+    app: Literal["any", "spotify", "browser"] = Field(
+        default="any", description="Which player; 'any' = the one Windows considers current"
+    )
+
+
+class MediaBackend(Protocol):
+    def sessions(self) -> list[MediaSession]: ...
+    def act(self, app_id: str, action: Action) -> bool: ...
 
 
 class SetVolumeArgs(_Args):
@@ -176,8 +187,98 @@ class NoArgs(_Args):
     pass
 
 
-def build_media_tools(audio: Audio | None = None, press: Any = press_media_key) -> list[Tool]:
+def _describe_session(s: MediaSession) -> str:
+    what = f"'{s.title}'" + (f" by {s.artist}" if s.artist else "") if s.title else "something"
+    return f"{s.app}: {what} ({s.status})"
+
+
+def build_media_tools(
+    audio: Audio | None = None,
+    press: Any = press_media_key,
+    media: MediaBackend | None = None,
+    wait: Any = settle,
+) -> list[Tool]:
     vol: Audio = audio or CoreAudio()
+    players: MediaBackend = media or SmtcMedia()
+
+    def sessions() -> list[MediaSession]:
+        try:
+            return players.sessions()
+        except Exception as exc:  # WinRT errors surface as OSError or RuntimeError
+            log.warning("media sessions unavailable: %s", type(exc).__name__)
+            return []
+
+    def pick(found: list[MediaSession], app: str, action: str) -> MediaSession | None:
+        if app == "spotify":
+            found = [s for s in found if s.app == "Spotify"]
+        elif app == "browser":
+            found = [s for s in found if s.app in BROWSERS]
+        if action == "pause":  # pause what is actually playing, if anything is
+            playing = [s for s in found if s.status == "playing"]
+            found = playing or found
+        elif action == "play":  # resume something paused rather than the current one
+            paused = [s for s in found if s.status == "paused"]
+            found = [s for s in paused if s.current] or paused or found
+        return found[0] if found else None
+
+    def fenced(text: str) -> str:
+        # Titles come from websites/players: untrusted text.
+        return f"<<<MEDIA\n{text}\nMEDIA>>>"
+
+    def media_control(args: Any) -> str:
+        found = sessions()
+        target = pick(found, args.app, args.action)
+        if target is None:
+            if args.app != "any" or found:
+                return f"No {args.app} player is open, so nothing was done."
+            key = {"pause": "play_pause", "play": "play_pause"}.get(args.action, args.action)
+            press(VK[key])
+            return (
+                "No media session was found, so the play/pause/skip media key was sent "
+                "instead. Nothing confirms what happened; don't claim a result."
+            )
+        if args.action == "pause" and target.status != "playing":
+            return f"Nothing was playing. {fenced(_describe_session(target))}"
+        if args.action == "play" and target.status == "playing":
+            return f"It was already playing. {fenced(_describe_session(target))}"
+        if not players.act(target.app_id, args.action):
+            return f"{target.app} refused the {args.action} command."
+        wait()
+        now = next((s for s in sessions() if s.app_id == target.app_id), None)
+        state = _describe_session(now) if now else f"{target.app}: closed"
+        return f"Sent {args.action} to {target.app}. Now: {fenced(state)}"
+
+    def now_playing(_: Any) -> str:
+        found = [s for s in sessions() if s.status in ("playing", "paused", "changing")]
+        if not found:
+            return "Nothing is playing (no media session is open)."
+        return "Media players right now, current first:\n" + fenced(
+            "\n".join(_describe_session(s) for s in found)
+        )
+
+    vol_tools = _volume_tools(vol)
+    return [
+        Tool(
+            "media_control",
+            "Pause, resume (play), skip (next), go back (previous) or stop media in Spotify, a "
+            "browser tab (YouTube) or another player. Reports what is playing afterwards.",
+            "Pause/resume/skip media in Spotify, YouTube or other players, and say what's "
+            "playing (media_control, now_playing).",
+            MediaControlArgs,
+            media_control,
+        ),
+        Tool(
+            "now_playing",
+            "What song or video is playing or paused right now, in which app.",
+            "",
+            NoArgs,
+            now_playing,
+        ),
+        *vol_tools,
+    ]
+
+
+def _volume_tools(vol: Audio) -> list[Tool]:
 
     def describe() -> str:
         try:
@@ -194,15 +295,6 @@ def build_media_tools(audio: Audio | None = None, press: Any = press_media_key) 
                 raise ToolError(f"The volume control isn't available ({exc}).") from exc
 
         return run
-
-    def media_key(args: Any) -> str:
-        press(VK[args.action])
-        label = {"play_pause": "play/pause", "next": "next track", "previous": "previous track",
-                 "stop": "stop"}[args.action]  # fmt: skip
-        return (
-            f"Sent the {label} media key to the active player. I can't see what's playing, "
-            "so don't claim it is now paused or playing."
-        )
 
     def changed(before: int) -> str:
         # Spell out both numbers: given only the new level, the model sometimes re-applied
@@ -230,15 +322,6 @@ def build_media_tools(audio: Audio | None = None, press: Any = press_media_key) 
         return describe()
 
     return [
-        Tool(
-            "media_key",
-            "Press a media key for whatever is playing (YouTube in the browser, Spotify, etc.): "
-            "play_pause for pause, resume, unpause or play; next to skip; previous to go back; "
-            "stop.",
-            "Play/pause, skip or stop media with the media keys (media_key).",
-            MediaKeyArgs,
-            media_key,
-        ),
         Tool(
             "set_volume",
             "Set the computer's master volume to a percentage.",
