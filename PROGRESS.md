@@ -5,7 +5,7 @@
 
 ## Current milestone
 **ALL MILESTONES M0-M13 COMPLETE and user-verified (2026-10-21). Next: enhancement backlog (user picks).**
-Last user confirmation: M13 startup/polish incl. hidden background mode "works".
+Last user confirmation: Enhancement 1 (media, volume, now playing, Spotify) "works".
 
 ## Handoff summary (paste into a new conversation)
 > Project Jarvis: a local-first voice assistant on Windows 11 (Ryzen 7 3700X, RTX 3070 8 GB, 32 GB RAM).
@@ -41,12 +41,9 @@ Tool allowlist: `tools.local.toml` (gitignored; template `tools.example.toml`).
 ## Next action (when resuming)
 All planned milestones (M0-M13) are done. Jarvis runs hidden at sign-in on this PC
 (`app.startup enable --wake --hidden`).
-1. Enhancement 1 (user pick, 2026-10-21): media & volume control + now playing + Spotify, on
-   branch `media-volume` (not merged; volume/media-key part not yet confirmed by the user).
-   User steps: `uv run python -m app.spotify setup` (Premium + own Spotify app), restart the
-   hidden Jarvis (`app.startup stop` then `start`), then test: "what's playing", "pause",
-   "resume", "next song", "volume to 30", "play Bad Bunny on Spotify", "play my <name>
-   playlist", "like this song". If confirmed: ff-merge to main, push, then the next pick.
+Enhancement 1 (media, volume, now playing, Spotify) is done and user-verified ("works").
+Next: the user is deciding between a deep dive on the developer assistant or opening any
+installed app (not just the allowlist).
 Enhancements are a post-milestone backlog, chosen by the
 user one at a time with the same branch/test/confirm workflow. Ideas offered: faster replies
 (earlier streaming, GPU STT), reminders/timers, read-only calendar/email (OAuth), media keys
@@ -238,7 +235,7 @@ Later milestones: M11 developer assistant, M12 integrations, M13 startup/polish.
 - Live: stopped the console Jarvis, enabled hidden; the background Jarvis (pythonw PID 16204, MainWindowHandle 0 = no window) logged "session started ... keys=False" at 21:43:24 and spoke "Jarvis online"; **the user then used it** (wake confirmed, open_website youtube + youtube_search). `status` reports "hidden in the background ... Running now (PID 16204)".
 - Checks: pytest 272 passed, 1 skipped; ruff and mypy clean.
 
-## Enhancement 1: media & volume control (automated tests + real Core Audio + live model; user test pending)
+## Enhancement 1: media & volume control (automated tests + real Core Audio + live model + user test)
 - `app/tools/media_tools.py`, no new dependencies. `media_key` presses VK_MEDIA_PLAY_PAUSE/NEXT/PREV/STOP via `keybd_event` (whatever app Windows routes media keys to). The result says the key was *sent* ("I can't see what's playing"), since play_pause is a toggle and Jarvis can't read the state.
 - Volume: Core Audio `IAudioEndpointVolume` via raw COM vtables in ctypes (MMDeviceEnumerator → GetDefaultAudioEndpoint(eRender, eMultimedia) → Activate → Get/SetMasterVolumeLevelScalar, Get/SetMute), opened per call (the default device can change), CoInitializeEx balanced, every interface Released. Tools: set_volume (0-100), adjust_volume (±100, clamped), set_mute (warns that Jarvis's replies go silent), get_volume. They share one capability line (empty summaries are skipped in the prompt).
 - Verified on the real device: read 100% / unmuted; set 99 → read 99 → restored 100; mute → read True → restored False. A test reads the real device (read-only).
@@ -297,4 +294,5 @@ Later milestones: M11 developer assistant, M12 integrations, M13 startup/polish.
 - [x] M13 startup/polish (code, tests, real measurements)
 - [x] M13 user live test ("works", hidden background mode)
 - [x] Enhancement 1: media & volume control (code, tests, real Core Audio, live model)
-- [ ] Enhancement 1 user live test  <- resume here
+- [x] Enhancement 1 user live test ("works", incl. Spotify)
+- [ ] Next enhancement (user deciding)  <- resume here
