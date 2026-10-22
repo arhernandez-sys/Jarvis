@@ -13,14 +13,15 @@ import sys
 import time
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
+from logging.handlers import RotatingFileHandler
 from typing import Protocol
 
-from app.brain import Brain, BrainError
+from app.brain import Brain, BrainError, OllamaUnreachable
 from app.config import Settings
 from app.console_keys import KeyWatcher, default_key_source
 from app.conversation import Conversation, ToolCall, build_system_prompt
 from app.memory import MemoryStore, prompt_section
-from app.speech_text import sentences_from_chunks
+from app.speech_text import sentences_from_chunks, strip_filler
 from app.tools.builtin import (
     AllowlistError,
     build_registry,
@@ -54,6 +55,10 @@ SLEEP_COMMANDS = {"go to sleep", "stop listening", "goodbye", "good bye", "shut 
 BOM = "\N{ZERO WIDTH NO-BREAK SPACE}"  # PowerShell prepends this to piped input
 # Model calls per user turn that may request tools; one more round must answer in words.
 MAX_TOOL_ROUNDS = 3
+# A long first sentence is spoken from its first comma, so audio starts sooner.
+FIRST_CLAUSE_CHARS = 60
+# How long to wait at startup for Ollama (e.g. right after Windows login).
+OLLAMA_WAIT_S = 90
 
 # Returns the recognized text, or None if nothing usable was heard.
 Listener = Callable[[], str | None]
@@ -69,13 +74,36 @@ class SpeechOut(Protocol):
 def setup_logging(settings: Settings) -> None:
     # Logs record events, errors and timings only, never conversation content.
     settings.log_dir.mkdir(parents=True, exist_ok=True)
+    # Rotated at 1 MB with 3 old files kept, so an always-on Jarvis can't fill the disk.
+    handler = RotatingFileHandler(
+        settings.log_dir / "jarvis.log", maxBytes=1_000_000, backupCount=3, encoding="utf-8"
+    )
     logging.basicConfig(
-        filename=settings.log_dir / "jarvis.log",
+        handlers=[handler],
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("faster_whisper").setLevel(logging.WARNING)
+
+
+def wait_for_ollama(
+    brain: Brain, timeout_s: float, sleep: Callable[[float], None] = time.sleep
+) -> None:
+    """brain.check(), retrying while Ollama isn't up yet (it may still be starting after
+    Windows login). Other problems, like a missing model, fail at once."""
+    waited = 0.0
+    while True:
+        try:
+            brain.check()
+            return
+        except OllamaUnreachable:
+            if waited >= timeout_s:
+                raise
+            if waited == 0:
+                print("Waiting for Ollama to start...")
+            sleep(2)
+            waited += 2
 
 
 def status(text: str) -> None:
@@ -144,7 +172,8 @@ def respond(
     failed = False
     try:
         if speech:
-            if not speech.say_stream(sentences_from_chunks(chunks())):
+            sentences = sentences_from_chunks(chunks(), first_clause_chars=FIRST_CLAUSE_CHARS)
+            if not speech.say_stream(sentences):
                 print(" [stopped]", end="")
         else:
             for _ in chunks():
@@ -157,7 +186,7 @@ def respond(
     except Exception as exc:  # speech failure must not lose the text reply
         print(f"\n[speech error] {exc}")
     print()
-    reply = "" if failed else "".join(parts).strip()
+    reply = "" if failed else strip_filler("".join(parts).strip())
     conversation.end_turn(reply)
     conversation.drop_tool_output(WEB_TOOL, "[web results used for the answer above; removed]")
     return None if failed else reply
@@ -304,7 +333,7 @@ def run(argv: list[str] | None = None) -> int:
 
     brain = Brain(settings)
     try:
-        brain.check()
+        wait_for_ollama(brain, OLLAMA_WAIT_S)
         print(f"Loading {settings.model} into memory...")
         brain.warmup()
     except BrainError as exc:

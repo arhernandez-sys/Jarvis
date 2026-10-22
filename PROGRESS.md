@@ -4,7 +4,7 @@
 > Update this file at the end of every step.
 
 ## Current milestone
-**Milestones 0-12 COMPLETE and user-verified (2026-10-21). Next: Milestone 13 startup/polish.**
+**Milestones 0-12 COMPLETE and user-verified (2026-10-21). Milestone 13 (startup/polish) implemented on branch `m13-polish`; waiting for the user's live test.**
 Last user confirmation: M12 YouTube + GitHub "works".
 
 ## Handoff summary (paste into a new conversation)
@@ -17,7 +17,7 @@ Last user confirmation: M12 YouTube + GitHub "works".
 > wake word, M8 computer control via a strict tool registry + tools.local.toml allowlist).
 > M9 explicit long-term memory (SQLite, data/jarvis.db). M10 web search via Tavily
 > (key in user env var TAVILY_API_KEY). M11 developer assistant ([projects] in tools.local.toml).
-> M12 YouTube + GitHub (gh) integrations. Next: M13 startup/polish.
+> M12 YouTube + GitHub (gh) integrations. M13 startup/polish built on branch m13-polish, awaiting test.
 > Work one milestone at a time, test,
 > and wait for the user's confirmation. Feature branch, then ff-merge to main, then push (user-approved
 > for this repo). Never claim results that weren't observed.
@@ -29,17 +29,24 @@ uv sync
 uv run python scripts/download_models.py   # checksum-verified models (Kokoro, openWakeWord)
 uv run python -m app.main                  # push-to-talk: Enter = speak, or type
 uv run python -m app.main --wake           # hands-free: "Hey Jarvis"; "go to sleep" exits
-uv run pytest -q; uv run ruff check .; uv run mypy   # checks (242 tests + 1 skipped)
+uv run pytest -q; uv run ruff check .; uv run mypy   # checks (260 tests + 1 skipped)
+uv run python -m app.startup status        # start-with-Windows (enable --wake|--push-to-talk, disable)
 uv run python -m app.web --set-key         # store Tavily key (hidden prompt); --search "q" to test
 uv run python -m app.memory list           # inspect/delete long-term memories
 ```
 Tool allowlist: `tools.local.toml` (gitignored; template `tools.example.toml`).
 
 ## Next action (when resuming)
-Milestone 13 startup/polish: start with Windows (opt-in), wait for Ollama at boot, log
-rotation, drop filler endings ("Let me know if...") and lower first-audio latency.
+1. User live test of M13 on branch `m13-polish`: ask for something with a long first sentence
+   (audio should start sooner), "how do I reverse a list in Python" (code not read aloud),
+   check no "let me know if..." is spoken; optionally `python -m app.startup enable
+   --push-to-talk` (or --wake), log out and in, and confirm Jarvis starts.
+2. If confirmed: ff-merge to main and push. All planned milestones are then done.
 After M13 (user asked 2026-10-21): enhancements are a post-milestone backlog, chosen by the
-user one at a time with the same branch/test/confirm workflow.
+user one at a time with the same branch/test/confirm workflow. Ideas offered: faster replies
+(earlier streaming, GPU STT), reminders/timers, read-only calendar/email (OAuth), media keys
+(pause/skip/volume), Windows actions with confirmation, read-only Cane Pay/pharmacy queries via
+a scoped API (never direct DB access), tray icon.
 
 Later milestones: M11 developer assistant, M12 integrations, M13 startup/polish.
 
@@ -206,9 +213,16 @@ Later milestones: M11 developer assistant, M12 integrations, M13 startup/polish.
 - Live: lofi search opened the right results URL; "latest Marques Brownlee video" opened watch?v=mfmdXPT7nAM ("I Said Yes to Every Email for a Month! (Again)") as of 2026-10-21; "Open YouTube" used open_website; "pause the video" refused; school check_remote fetched for real (in sync); pharmacy: no open PRs; school: no Actions runs. Browser opens were recorded, not executed.
 - Checks: pytest 242 passed, 1 skipped; ruff and mypy clean.
 
+## Milestone 13 results (verified by automated tests + real Kokoro/model measurements; user test pending)
+- Startup (`app/startup.py`): opt-in `enable --wake|--push-to-talk` (mode required, since an always-open mic is a privacy choice), `status`, `disable`. Writes `%APPDATA%\...\Startup\Jarvis.cmd` (per user, no admin, no registry/task) with the absolute uv path and `cd /d` to the repo. Refuses paths containing `" % ^` (cmd can't quote them safely). Never overwrites or deletes a Jarvis.cmd it didn't create (marker line). Tested by actually running a generated script through cmd.exe with a path containing a space. **Not enabled on this PC** (user's choice).
+- Boot: `wait_for_ollama` retries `brain.check()` every 2 s for up to 90 s on `OllamaUnreachable` (new BrainError subclass); a missing model still fails at once.
+- Logs: RotatingFileHandler 1 MB x 3 backups, utf-8 (tested with 3 MB of writes in a subprocess).
+- Speech: (a) **first clause early**: if the reply's first sentence passes 60 chars, speech starts at its first comma (after ≥20 chars). Measured with real Kokoro: 1.62 s vs 2.71 s synthesis, so **first audio ~1.1 s sooner** for long first sentences. (b) **Filler dropped** from speech and history ("Let me know if...", "Is there anything else...", "Feel free to...", "I hope this helps", "Enjoy!"); real questions ("Shall I...?", "Would you like...?") are kept. The console still shows the raw text. Persona rule added too. Real model: filler in 2/6 printed replies, 0/6 spoken. (c) **Code blocks are never read aloud**: the buffer doesn't split inside ``` and the spoken text says "The code is on screen."
+- Checks: pytest 260 passed, 1 skipped; ruff and mypy clean.
+
 ## Known issues / watch list
-- Latency ~3.3 s per voice turn. Further options: end_silence 1.0 s (-0.2 s), first-clause TTS chunking (-0.3 s), STT on GPU (not needed now).
-- Model still adds soft offers ("Would you like me to...?") and sometimes markdown backticks/bold (speech cleaning strips markdown). Actions are now claimed only from tool results; offers are a prompt-tuning item.
+- Latency ~3.3 s per voice turn (minus ~1.1 s on long first sentences since M13). Further options: end_silence 1.0 s (-0.2 s), STT on GPU (VRAM-limited).
+- Model still adds real-question offers ("Would you like me to...?"), sometimes for things it can't do; pure filler is now dropped from speech (M13). Markdown is stripped from speech.
 - Text the model emits *alongside* a tool call is spoken before the result. Not observed with qwen3 (it calls with empty content), but the prompt forbids it.
 - Prompt injection via read files: limited to allowlisted, non-destructive tools; contents are fenced and marked as data.
 - STT GPU not attempted (VRAM headroom ~0.8 GB). Revisit in M6 if 2.2 s STT latency is too slow: options are base.en on CPU, or small.en on CUDA (needs cuBLAS/cuDNN 12 DLLs on Windows).
@@ -245,4 +259,5 @@ Later milestones: M11 developer assistant, M12 integrations, M13 startup/polish.
 - [x] M11 user live test ("works")
 - [x] M12 integrations (code, tests, live model + real services)
 - [x] M12 user live test ("works")
-- [ ] M13 startup/polish  <- resume here
+- [x] M13 startup/polish (code, tests, real measurements)
+- [ ] M13 user live test  <- resume here

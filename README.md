@@ -50,6 +50,10 @@ best-matching video via Tavily and opens it (Jarvis can't pause or skip). "Is X 
 GitHub?" runs `git fetch` (changes no files) before answering; "open pull requests" and "did CI
 pass" use the GitHub CLI (`gh`, already logged in), read-only.
 
+Start with Windows (opt-in, per user, no admin): `uv run python -m app.startup enable --wake`
+(hands-free; the mic is open while you're logged in) or `enable --push-to-talk`; check with
+`status`, remove with `disable`. At login Jarvis waits up to 90 s for Ollama to start.
+
 Wake-word privacy: with `--wake` the mic stays open, but audio is scored in memory and discarded; nothing is stored or sent. The pretrained hey_jarvis model is CC BY-NC-SA 4.0 (personal/non-commercial use only).
 
 Component tests:
@@ -70,4 +74,5 @@ uv run ruff check . ; uv run ruff format --check .
 uv run mypy
 ```
 
-Logs go to `logs/jarvis.log` (events and errors only, never conversation text).
+Logs go to `logs/jarvis.log` (events and errors only, never conversation text), rotated at
+1 MB with 3 old files kept.

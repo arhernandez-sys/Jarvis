@@ -19,6 +19,10 @@ class BrainError(Exception):
     """The model could not produce a reply. Message is safe to show the user."""
 
 
+class OllamaUnreachable(BrainError):
+    """The Ollama server isn't answering (yet): worth retrying, unlike a missing model."""
+
+
 class Brain:
     def __init__(self, settings: Settings, client: ollama.Client | None = None) -> None:
         self._settings = settings
@@ -29,7 +33,7 @@ class Brain:
         try:
             installed = {m.model for m in self._client.list().models}
         except (ConnectionError, httpx.HTTPError) as exc:
-            raise BrainError(
+            raise OllamaUnreachable(
                 f"Can't reach Ollama at {self._settings.ollama_host}. "
                 "Start the Ollama app (or run `ollama serve`) and try again."
             ) from exc
