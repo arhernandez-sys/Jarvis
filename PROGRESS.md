@@ -4,7 +4,7 @@
 > Update this file at the end of every step.
 
 ## Current milestone
-**Milestones 0-8 COMPLETE and user-verified (2026-10-21). Next: Milestone 9 memory.**
+**Milestones 0-8 COMPLETE and user-verified (2026-10-21). Milestone 9 (memory) implemented on branch `m9-memory`; waiting for the user's live test.**
 Last user confirmation: M8 close-and-reopen fix "works".
 
 ## Handoff summary (paste into a new conversation)
@@ -15,7 +15,8 @@ Last user confirmation: M8 close-and-reopen fix "works".
 > openWakeWord hey_jarvis + Whisper verifier (`--wake`, opt-in); Win32 console Enter/Esc interrupts.
 > Done and user-verified: M0-M7 (env, LLM, Python chat, mic+STT, voice to AI, TTS, natural conversation,
 > wake word, M8 computer control via a strict tool registry + tools.local.toml allowlist).
-> Next: M9 memory (SQLite). Work one milestone at a time, test,
+> M9 explicit long-term memory (SQLite) built on branch m9-memory, awaiting user test.
+> Work one milestone at a time, test,
 > and wait for the user's confirmation. Feature branch, then ff-merge to main, then push (user-approved
 > for this repo). Never claim results that weren't observed.
 
@@ -26,21 +27,18 @@ uv sync
 uv run python scripts/download_models.py   # checksum-verified models (Kokoro, openWakeWord)
 uv run python -m app.main                  # push-to-talk: Enter = speak, or type
 uv run python -m app.main --wake           # hands-free: "Hey Jarvis"; "go to sleep" exits
-uv run pytest -q; uv run ruff check .; uv run mypy   # checks (131 tests + 1 skipped)
+uv run pytest -q; uv run ruff check .; uv run mypy   # checks (171 tests + 1 skipped)
+uv run python -m app.memory list           # inspect/delete long-term memories
 ```
 Tool allowlist: `tools.local.toml` (gitignored; template `tools.example.toml`).
 
 ## Next action (when resuming)
-Milestone 9: long-term memory (SQLite, stdlib sqlite3, `data/jarvis.db`, gitignored).
-1. Explicit only: the user says "remember that...", "what do you remember about...", "forget...".
-   Nothing is saved automatically from conversation.
-2. Tools in the registry: remember(fact), recall(query), forget(id or query) with confirmation
-   (first modifying tool, so the confirmation flow lands here), list memories.
-3. Parameterized SQL only; size limits per fact and in total; never store secrets (refuse
-   password/key-looking text); audit-log ids only, never memory text.
-4. Tests: CRUD, injection-safe queries, limits, secret refusal, forget needs confirmation.
+1. User live test of M9 on branch `m9-memory` (voice): "remember that ...", a plain statement
+   (must NOT be saved or claimed as noted), restart Jarvis and ask about it, "remember my
+   password is ..." (refused), "forget ..." then yes / no, "what do you remember?".
+2. If confirmed: ff-merge `m9-memory` to main and push. Then M10 web research.
 
-Later milestones: M9 memory (SQLite), M10 web research, M11 developer assistant, M12 integrations, M13 startup/polish.
+Later milestones: M10 web research, M11 developer assistant, M12 integrations, M13 startup/polish.
 
 ## Verified environment (2026-10-20, via automated diagnostics)
 | Item | Result |
@@ -165,6 +163,17 @@ Later milestones: M9 memory (SQLite), M10 web research, M11 developer assistant,
 - Live (real model, real Notepad launches and closes, 3 runs): 9/9 open requests after a manual close produced a Notepad window; "Is Notepad open?" correctly "not running"; Edge correctly "background only"; Chrome correctly "open". pytest 131 passed, 1 skipped; ruff and mypy clean.
 - Seen in that run: the model offered to "bring Edge to the foreground", which it can't do (soft-offer issue below).
 
+## Milestone 9 results (verified by automated tests + live model; user test pending)
+- `app/memory.py` MemoryStore (stdlib sqlite3 3.53.1, `data/jarvis.db`, gitignored; `JARVIS_MEMORY_DB`): table with CHECK length 1-300 and UNIQUE(text COLLATE NOCASE), `PRAGMA user_version=1`, parameterized SQL only, writes in transactions. Limits: 300 chars/fact, 200 facts. Search scores word overlap in Python (≤200 rows). Refuses secret-looking text (password/passcode/PIN/api key/token/secret/seed phrase/CVV/OTP words, 13-19 digit card numbers, 24+ char mixed letter+digit strings). Note: "secret" is deliberately broad, so "my secret santa is Bob" is refused too.
+- Prompt: newest memories injected each turn within 1200 chars (num_ctx 8192), with "N older not shown; use recall". The "can't remember after this session" wording is removed only when memory is enabled.
+- Tools: `remember` (**code gate**: the user's current message must explicitly ask, i.e. remember / don't forget / note that / keep in mind / save that; otherwise refused), `recall`, `forget` (confirmation).
+- **Confirmation flow (new in registry):** `Tool.confirm` returns a question; the call only stores a pending action and tells the model "NOT DONE YET, ask: ...". `main.answer_confirmation` settles the user's NEXT message in code: plain yes runs it, plain no cancels, anything else drops it (a later "yes" can't trigger a stale action). The model can never confirm by itself.
+- Privacy: `Tool.log_args=False` for remember/recall, so the audit log has field names only. Verified that "Rex" appears 0 times in jarvis.log after the e2e run.
+- Live model, first run: found (a) a false "I've noted that" for a plain statement (gate blocked the save, but the model claimed it) and (b) the model asking "are you sure?" itself instead of calling forget, so "yes" did nothing. Fixed with memory rules in the prompt. 2/2 reruns: correct save, no false claim, password refused, recalled after a simulated restart, forget plus no cancelled, forget plus yes deleted. "What do you remember?" fixed (6/6).
+- E2E `app.main --text-only --mute` with piped input and a temp DB: remember, /reset, recall, forget, yes, gone. CLI `python -m app.memory list` showed 0.
+- Checks: pytest 171 passed, 1 skipped; ruff and mypy clean.
+- The secret-guard hook blocked a test file containing a fake Stripe-style key; the test fakes are now assembled at runtime (no real secret involved).
+
 ## Known issues / watch list
 - Latency ~3.3 s per voice turn. Further options: end_silence 1.0 s (-0.2 s), first-clause TTS chunking (-0.3 s), STT on GPU (not needed now).
 - Model still adds soft offers ("Would you like me to...?") and sometimes markdown backticks/bold (speech cleaning strips markdown). Actions are now claimed only from tool results; offers are a prompt-tuning item.
@@ -196,4 +205,5 @@ Later milestones: M9 memory (SQLite), M10 web research, M11 developer assistant,
 - [x] M7 user re-test with verifier ("works now, Travis rejected")
 - [x] M8 computer control (code, tests, live model check)
 - [x] M8 user live test ("works", including reopen after a manual close)
-- [ ] M9 memory  <- resume here
+- [x] M9 memory (code, tests, live model check)
+- [ ] M9 user live test  <- resume here

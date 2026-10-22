@@ -58,6 +58,8 @@ class Settings:
     # Apps, websites and folders the tools may touch (copy tools.example.toml). Missing
     # file = only the date/time tool is available.
     tools_config: Path = PROJECT_ROOT / "tools.local.toml"
+    # Long-term memory (facts the user asked Jarvis to remember). data/ is gitignored.
+    memory_db: Path = PROJECT_ROOT / "data" / "jarvis.db"
 
     # Speech recognition. CPU int8 by default: the LLM leaves only ~0.8 GB VRAM free.
     # base.en measured 0.69 s/clip vs small.en 2.27 s with equal accuracy on test phrases;
@@ -101,6 +103,7 @@ class Settings:
             max_reply_tokens=_env_int("JARVIS_MAX_REPLY_TOKENS", defaults.max_reply_tokens),
             max_history_turns=_env_int("JARVIS_MAX_HISTORY_TURNS", defaults.max_history_turns),
             tools_config=Path(os.environ.get("JARVIS_TOOLS_CONFIG", defaults.tools_config)),
+            memory_db=Path(os.environ.get("JARVIS_MEMORY_DB", defaults.memory_db)),
             stt_model=os.environ.get("JARVIS_STT_MODEL", defaults.stt_model),
             stt_device=os.environ.get("JARVIS_STT_DEVICE", defaults.stt_device),
             stt_compute_type=os.environ.get("JARVIS_STT_COMPUTE_TYPE", defaults.stt_compute_type),

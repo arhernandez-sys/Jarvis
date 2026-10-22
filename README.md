@@ -26,6 +26,11 @@ app is running, list those folders and read text files in them (never `.env`, ke
 secret-looking files). Nothing outside the allowlist, no shell commands, no writes or deletes.
 Tool calls are audit-logged (tool name, arguments, ok/failed; never file contents).
 
+Memory: say "remember that..." to save a short fact; it persists across sessions in
+`data/jarvis.db` (gitignored, this PC only). Jarvis saves only when you explicitly ask, refuses
+passwords/keys/card numbers, and asks "Shall I forget ...?" before deleting (answer yes/no).
+Memory text is never logged. Manage it directly with `uv run python -m app.memory [list | delete ID | clear]`.
+
 Wake-word privacy: with `--wake` the mic stays open, but audio is scored in memory and discarded; nothing is stored or sent. The pretrained hey_jarvis model is CC BY-NC-SA 4.0 (personal/non-commercial use only).
 
 Component tests:

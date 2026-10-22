@@ -7,6 +7,7 @@ arguments and tool failures all come back as an error ToolResult the model can r
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -37,6 +38,12 @@ class Tool:
     summary: str
     args: type[BaseModel]
     run: Callable[[Any], str]
+    # For consequential actions: returns the yes/no question to ask the user (or raises
+    # ToolError). The action then waits for the user's next message; the model can't
+    # confirm it on the user's behalf.
+    confirm: Callable[[Any], str] | None = None
+    # False for tools whose arguments are private (e.g. memory text): log field names only.
+    log_args: bool = True
 
     def schema(self) -> dict[str, Any]:
         params = _strip_titles(self.args.model_json_schema())
@@ -48,9 +55,69 @@ class Tool:
         }
 
 
+@dataclass(frozen=True)
+class Pending:
+    tool: Tool
+    args: BaseModel
+    question: str
+
+
+YES = frozenset(
+    [
+        "yes",
+        "yeah",
+        "yep",
+        "yup",
+        "sure",
+        "confirm",
+        "confirmed",
+        "do it",
+        "go ahead",
+        "please do",
+        "yes please",
+        "yes do it",
+        "affirmative",
+        "correct",
+        "ok",
+        "okay",
+    ]
+)
+NO = frozenset(
+    [
+        "no",
+        "nope",
+        "nah",
+        "cancel",
+        "stop",
+        "don't",
+        "do not",
+        "never mind",
+        "nevermind",
+        "no thanks",
+        "no thank you",
+        "leave it",
+        "keep it",
+        "negative",
+    ]
+)
+
+
+def classify_answer(text: str) -> bool | None:
+    """True for a plain yes, False for a plain no, None for anything else."""
+    words = re.sub(r"[^a-z' ]", " ", text.lower()).split()
+    words = [w for w in words if w not in ("jarvis", "sir", "hey")]
+    phrase = " ".join(words)
+    if phrase in YES:
+        return True
+    if phrase in NO:
+        return False
+    return None
+
+
 class Registry:
     def __init__(self, tools: list[Tool] | None = None) -> None:
         self._tools: dict[str, Tool] = {}
+        self.pending: Pending | None = None
         for tool in tools or []:
             self.register(tool)
 
@@ -82,15 +149,50 @@ class Registry:
             fields = sorted(".".join(map(str, e["loc"])) for e in exc.errors())
             audit.warning("tool call rejected: %s invalid args %s", name, fields)
             return ToolResult(False, f"Invalid arguments for {name}: {_describe(exc)}")
+        if tool.confirm is not None:
+            try:
+                question = tool.confirm(args)
+            except ToolError as exc:
+                audit.info("tool %s args=%s status=failed", name, _loggable(tool, args))
+                return ToolResult(False, str(exc))
+            self.pending = Pending(tool, args, question)
+            audit.info("tool %s args=%s status=awaiting_confirmation", name, _loggable(tool, args))
+            return ToolResult(
+                True,
+                f"NOT DONE YET. It needs the user's confirmation. Ask exactly: {question} "
+                "It will only happen if the user answers yes.",
+            )
+        return self._run(tool, args)
+
+    def answer_pending(self, text: str) -> ToolResult | None:
+        """Resolve a waiting confirmation with the user's reply.
+
+        Returns the outcome for a plain yes/no. Any other reply cancels the pending action
+        (so a stale confirmation can't be triggered later) and returns None.
+        """
+        pending, self.pending = self.pending, None
+        if pending is None:
+            return None
+        answer = classify_answer(text)
+        if answer is None:
+            audit.info("tool %s confirmation dropped", pending.tool.name)
+            return None
+        if not answer:
+            audit.info("tool %s cancelled by user", pending.tool.name)
+            return ToolResult(True, "Cancelled. Nothing was changed.")
+        return self._run(pending.tool, pending.args)
+
+    def _run(self, tool: Tool, args: BaseModel) -> ToolResult:
+        name = tool.name
         try:
             content = tool.run(args)
         except ToolError as exc:
-            audit.info("tool %s args=%s status=failed", name, args.model_dump())
+            audit.info("tool %s args=%s status=failed", name, _loggable(tool, args))
             return ToolResult(False, str(exc))
         except Exception as exc:
             audit.exception("tool %s crashed", name)
             return ToolResult(False, f"{name} failed unexpectedly ({type(exc).__name__}).")
-        audit.info("tool %s args=%s status=ok", name, args.model_dump())
+        audit.info("tool %s args=%s status=ok", name, _loggable(tool, args))
         return ToolResult(True, content)
 
 
@@ -117,3 +219,8 @@ def _strip_titles(node: Any) -> Any:
     if isinstance(node, list):
         return [_strip_titles(v) for v in node]
     return node
+
+
+def _loggable(tool: Tool, args: BaseModel) -> object:
+    """Arguments for the audit log; private tools log field names only."""
+    return args.model_dump() if tool.log_args else sorted(type(args).model_fields)

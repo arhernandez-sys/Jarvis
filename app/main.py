@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import logging
 import re
+import sqlite3
 import sys
 import time
 from collections.abc import Callable, Iterable, Iterator
@@ -18,8 +19,10 @@ from app.brain import Brain, BrainError
 from app.config import Settings
 from app.console_keys import KeyWatcher, default_key_source
 from app.conversation import Conversation, ToolCall, build_system_prompt
+from app.memory import MemoryStore, prompt_section
 from app.speech_text import sentences_from_chunks
 from app.tools.builtin import AllowlistError, build_registry, load_allowlist
+from app.tools.memory_tools import build_memory_tools
 from app.tools.registry import Registry
 
 HELP = (
@@ -147,6 +150,28 @@ def respond(
     return None if failed else reply
 
 
+def answer_confirmation(
+    registry: Registry, conversation: Conversation, text: str, speech: SpeechOut | None = None
+) -> bool:
+    """If an action is waiting for confirmation and text is a plain yes/no, settle it here,
+    in code, without asking the model. Returns True if text was consumed as the answer."""
+    if registry.pending is None:
+        return False
+    outcome = registry.answer_pending(text)
+    if outcome is None:
+        return False  # not a yes/no: the pending action was dropped, handle text normally
+    reply = outcome.content if outcome.ok else f"That didn't work. {outcome.content}"
+    print(f"Jarvis: {reply}")
+    conversation.add_user(text)
+    conversation.add_assistant(reply)
+    if speech:
+        try:
+            speech.say_stream([reply])
+        except Exception:
+            log.warning("confirmation speech failed")
+    return True
+
+
 @dataclass
 class Listeners:
     push_to_talk: Listener
@@ -238,6 +263,21 @@ def run(argv: list[str] | None = None) -> int:
         print(f"[error] Tool allowlist is invalid: {exc}")
         log.error("allowlist invalid")
         return 1
+    turn_text = [""]  # the user's current message, for the remember tool's explicit-ask check
+    store: MemoryStore | None = None
+    try:
+        store = MemoryStore(settings.memory_db)
+        for tool in build_memory_tools(store, lambda: turn_text[0]):
+            registry.register(tool)
+    except sqlite3.Error as exc:
+        print(f"[warning] Long-term memory unavailable ({exc}).")
+        log.warning("memory unavailable: %s", type(exc).__name__)
+    summaries = [t.summary for t in registry.tools]
+
+    def system_prompt() -> str:
+        # Rebuilt every turn so newly saved or forgotten memories show up immediately.
+        return build_system_prompt(summaries, prompt_section(store) if store else None)
+
     brain = Brain(settings)
     try:
         brain.check()
@@ -267,10 +307,7 @@ def run(argv: list[str] | None = None) -> int:
 
     ptt = listeners.push_to_talk if listeners else None
     wake = listeners.wake if listeners else None
-    conversation = Conversation(
-        system_prompt=build_system_prompt([t.summary for t in registry.tools]),
-        max_turns=settings.max_history_turns,
-    )
+    conversation = Conversation(system_prompt=system_prompt(), max_turns=settings.max_history_turns)
     log.info(
         "session started model=%s stt=%s voice_in=%s wake=%s voice_out=%s keys=%s",
         settings.model,
@@ -326,8 +363,13 @@ def run(argv: list[str] | None = None) -> int:
             continue
         if lowered == "/reset":
             conversation.reset()
-            print("[session history cleared]")
+            registry.pending = None
+            print("[session history cleared; long-term memory kept]")
             continue
+        if answer_confirmation(registry, conversation, text, speech):
+            continue
+        turn_text[0] = text
+        conversation.system_prompt = system_prompt()
         # Keys are watched only while Jarvis thinks/speaks, never while the mic is open,
         # and the mic stream is closed during replies so Jarvis never hears itself.
         with KeyWatcher(speech.stop if speech else None, keys) as watcher:
@@ -344,6 +386,8 @@ def run(argv: list[str] | None = None) -> int:
         except Exception:
             log.warning("goodbye speech failed")
     log.info("session ended turns=%s", conversation.turn_count)
+    if store:
+        store.close()
     return 0
 
 

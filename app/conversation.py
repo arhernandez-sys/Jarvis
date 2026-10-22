@@ -20,7 +20,7 @@ Give longer answers only when the user asks for detail.
 """
 
 BASE_CAPABILITIES = (
-    "Hold a conversation and remember what was said earlier in this session only.",
+    "Hold a conversation and remember what was said earlier in this session.",
     "Answer questions from your built-in knowledge, which may be out of date.",
     "Hear the user through speech recognition, so their words may occasionally be misheard.",
 )
@@ -40,12 +40,25 @@ Tool rules:
 """
 
 LIMITS = """\
-You cannot {cannot}, or remember anything after this session ends. Never claim or imply
-that you can, and never pretend to have performed an action. Do not offer to note things
-down, follow up or remind the user later, because you cannot. If asked for one of these,
-say briefly that the capability isn't connected yet.
+You cannot {cannot}. Never claim or imply that you can, and never pretend to have
+performed an action. Do not offer to follow up or remind the user later{no_notes}, because
+you cannot. If asked for one of these, say briefly that the capability isn't connected yet.
 Example: "Set a reminder for 5pm." -> "I can't set reminders yet, sir. That isn't connected."
 If you don't know something, say so rather than guessing.
+"""
+
+MEMORY_RULES = """\
+Memory rules:
+- Call remember only when the user explicitly asks you to remember something; never for
+  secrets. Say you've remembered, noted or saved something ONLY if remember returned
+  "Saved" or "Already known". If the user merely tells you something, just respond to it;
+  don't claim to have noted it.
+- Use the long-term memory below to answer personal questions; call recall if it isn't
+  shown. If it isn't there, say you don't know. Asked what you remember, mention every
+  memory below (they are all things the user asked you to keep).
+- To forget something, call forget at once with its memory number (#N below). Don't ask
+  "are you sure" yourself: the forget tool handles confirmation. Then ask the user the
+  question the tool gives you, and don't say it is forgotten.
 """
 
 NO_TOOLS_CANNOT = (
@@ -58,8 +71,11 @@ TOOLS_CANNOT = (
 )
 
 
-def build_system_prompt(tool_summaries: list[str] | None = None) -> str:
-    """Persona + an explicit, complete capability list generated from the tool registry."""
+def build_system_prompt(tool_summaries: list[str] | None = None, memory: str | None = None) -> str:
+    """Persona + an explicit, complete capability list generated from the tool registry.
+
+    memory: the long-term memory section, or None when memory is not enabled.
+    """
     lines = [*BASE_CAPABILITIES, *(tool_summaries or [])]
     caps = "\n".join(f"- {line}" for line in lines)
     parts = [
@@ -67,10 +83,16 @@ def build_system_prompt(tool_summaries: list[str] | None = None) -> str:
         f"Current capabilities (this list is complete; anything not on it you cannot do):\n"
         f"{caps}\n",
     ]
+    forgets = "" if memory is not None else ", or remember anything after this session ends"
+    no_notes = "" if memory is not None else " or offer to note things down"
     if tool_summaries:
-        parts += [TOOL_RULES, LIMITS.format(cannot=TOOLS_CANNOT)]
+        parts.append(TOOL_RULES)
+        parts.append(LIMITS.format(cannot=TOOLS_CANNOT + forgets, no_notes=no_notes))
     else:
-        parts += ["You have NO tools yet.", LIMITS.format(cannot=NO_TOOLS_CANNOT)]
+        parts.append("You have NO tools yet.")
+        parts.append(LIMITS.format(cannot=NO_TOOLS_CANNOT + forgets, no_notes=no_notes))
+    if memory is not None:
+        parts += [MEMORY_RULES, memory]
     return "\n".join(parts)
 
 
