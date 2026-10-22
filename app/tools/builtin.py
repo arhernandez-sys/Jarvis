@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import fnmatch
 import re
+import shutil
 import subprocess
 import tomllib
 import webbrowser
@@ -65,10 +66,26 @@ class App:
 
 
 @dataclass(frozen=True)
+class Check:
+    """A command the user approved for a project, e.g. its test suite."""
+
+    argv: tuple[str, ...]  # argv[0] resolved to a full executable path at load time
+    confirm: bool = False  # ask "Shall I run ...?" first
+    timeout_s: int = 300
+
+
+@dataclass(frozen=True)
+class Project:
+    path: Path
+    checks: dict[str, Check] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class Allowlist:
     apps: dict[str, App] = field(default_factory=dict)
     websites: dict[str, str] = field(default_factory=dict)
     folders: dict[str, Path] = field(default_factory=dict)
+    projects: dict[str, Project] = field(default_factory=dict)
 
 
 def load_allowlist(path: Path) -> Allowlist:
@@ -80,7 +97,7 @@ def load_allowlist(path: Path) -> Allowlist:
             data = tomllib.load(f)
         except tomllib.TOMLDecodeError as exc:
             raise AllowlistError(f"{path.name}: {exc}") from exc
-    unknown = set(data) - {"apps", "websites", "folders"}
+    unknown = set(data) - {"apps", "websites", "folders", "projects"}
     if unknown:
         raise AllowlistError(f"{path.name}: unknown section(s) {sorted(unknown)}")
 
@@ -115,7 +132,43 @@ def load_allowlist(path: Path) -> Allowlist:
             raise AllowlistError(f"folders.{name}: must be an existing absolute folder path")
         folders[name] = folder.resolve(strict=True)
 
-    return Allowlist(apps, websites, folders)
+    projects = {name: _project(name, entry) for name, entry in _section(data, "projects").items()}
+    return Allowlist(apps, websites, folders, projects)
+
+
+def _project(name: str, entry: Any) -> Project:
+    raw = entry.get("path") if isinstance(entry, dict) else None
+    repo = Path(raw) if isinstance(raw, str) else None
+    if repo is None or not repo.is_absolute() or not (repo / ".git").exists():
+        raise AllowlistError(f"projects.{name}: 'path' must be an absolute path to a git repo")
+    unknown = set(entry) - {"path", "checks"}
+    if unknown:
+        raise AllowlistError(f"projects.{name}: unknown key(s) {sorted(unknown)}")
+    checks: dict[str, Check] = {}
+    raw_checks = entry.get("checks", {})
+    if not isinstance(raw_checks, dict):
+        raise AllowlistError(f"projects.{name}.checks must be a table")
+    for check_name, spec in raw_checks.items():
+        where = f"projects.{name}.checks.{check_name}"
+        if not _valid_name(check_name):
+            raise AllowlistError(f"{where}: names must be lowercase letters, digits, - or _")
+        if isinstance(spec, list):
+            spec = {"run": spec}
+        argv = spec.get("run") if isinstance(spec, dict) else None
+        if not isinstance(argv, list) or not argv or not all(isinstance(a, str) for a in argv):
+            raise AllowlistError(f"{where}: 'run' must be a non-empty list of strings")
+        confirm, timeout = spec.get("confirm", False), spec.get("timeout", 300)
+        if (
+            not isinstance(confirm, bool)
+            or not isinstance(timeout, int)
+            or not 1 <= timeout <= 1800
+        ):
+            raise AllowlistError(f"{where}: 'confirm' must be true/false, 'timeout' 1-1800 s")
+        exe = shutil.which(argv[0])
+        if exe is None:
+            raise AllowlistError(f"{where}: program {argv[0]!r} not found")
+        checks[check_name] = Check((exe, *argv[1:]), confirm, timeout)
+    return Project(repo.resolve(strict=True), checks)
 
 
 def _section(data: dict[str, Any], key: str) -> dict[str, Any]:

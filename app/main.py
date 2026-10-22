@@ -21,7 +21,8 @@ from app.console_keys import KeyWatcher, default_key_source
 from app.conversation import Conversation, ToolCall, build_system_prompt
 from app.memory import MemoryStore, prompt_section
 from app.speech_text import sentences_from_chunks
-from app.tools.builtin import AllowlistError, build_registry, load_allowlist
+from app.tools.builtin import AllowlistError, build_registry, launch_detached, load_allowlist
+from app.tools.dev_tools import build_dev_tools
 from app.tools.memory_tools import build_memory_tools
 from app.tools.registry import Registry
 from app.tools.web_tools import WEB_TOOL, build_web_tools
@@ -263,7 +264,10 @@ def run(argv: list[str] | None = None) -> int:
     settings = Settings.from_env()
     setup_logging(settings)
     try:
-        registry = build_registry(load_allowlist(settings.tools_config))
+        allow = load_allowlist(settings.tools_config)
+        registry = build_registry(allow)
+        for tool in build_dev_tools(allow, launcher=launch_detached):
+            registry.register(tool)
     except AllowlistError as exc:
         print(f"[error] Tool allowlist is invalid: {exc}")
         log.error("allowlist invalid")

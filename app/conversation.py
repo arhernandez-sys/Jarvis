@@ -79,7 +79,8 @@ NO_TOOLS_CANNOT = (
 )
 TOOLS_CANNOT = (
     "close apps, write, move or delete files, {web}read email or "
-    "calendars, set reminders or timers, control devices, run commands"
+    "calendars, set reminders or timers, control devices, commit, push, pull or change git "
+    "branches, run any command other than the configured project checks"
 )
 
 

@@ -39,6 +39,12 @@ Queries leave this PC; results are treated as untrusted. Per request, Jarvis doe
 search and never combines it with reading your files or memory. `JARVIS_WEB_SEARCH=false`
 turns it off completely.
 
+Developer assistant: list git repos under `[projects]` in `tools.local.toml` (see the example).
+Jarvis can report git status ("is Jarvis pushed?"), recent commits, open a project in VS Code,
+and run the checks you configured per project ("run the Jarvis tests"). Git is read-only (no
+fetch, commit, push or checkout), checks run without a shell and with a timeout, and a check
+marked `confirm = true` is only run after you say yes.
+
 Wake-word privacy: with `--wake` the mic stays open, but audio is scored in memory and discarded; nothing is stored or sent. The pretrained hey_jarvis model is CC BY-NC-SA 4.0 (personal/non-commercial use only).
 
 Component tests:

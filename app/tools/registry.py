@@ -38,10 +38,10 @@ class Tool:
     summary: str
     args: type[BaseModel]
     run: Callable[[Any], str]
-    # For consequential actions: returns the yes/no question to ask the user (or raises
-    # ToolError). The action then waits for the user's next message; the model can't
-    # confirm it on the user's behalf.
-    confirm: Callable[[Any], str] | None = None
+    # For consequential actions: returns the yes/no question to ask the user, None if
+    # these particular args need no confirmation, or raises ToolError. A question makes
+    # the action wait for the user's next message; the model can't confirm it for them.
+    confirm: Callable[[Any], str | None] | None = None
     # False for tools whose arguments are private (e.g. memory text): log field names only.
     log_args: bool = True
     # Data-flow flags, enforced per user turn (see Registry.execute): a tool that reads
@@ -171,6 +171,8 @@ class Registry:
             except ToolError as exc:
                 audit.info("tool %s args=%s status=failed", name, _loggable(tool, args))
                 return ToolResult(False, str(exc))
+            if question is None:
+                return self._run(tool, args)
             self.pending = Pending(tool, args, question)
             audit.info("tool %s args=%s status=awaiting_confirmation", name, _loggable(tool, args))
             return ToolResult(

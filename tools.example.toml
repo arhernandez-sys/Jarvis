@@ -17,3 +17,12 @@ github = "https://github.com"
 # Read-only: Jarvis can list these and read text files inside them (not subfolders'
 # symlinks pointing elsewhere, and never .env, keys or other secret-looking files).
 # documents = 'C:\Users\YOU\Documents'
+
+[projects]
+# Git repos Jarvis can report on (read-only git) and open in VS Code (needs apps.vscode).
+# checks: exact commands Jarvis may run in the repo, no shell; confirm = true asks first.
+# [projects.myapp]
+# path = 'C:\Users\YOU\source\repos\myapp'
+# checks.tests = ["uv", "run", "pytest", "-q"]
+# checks.lint = ["npm", "run", "lint"]
+# checks.build = { run = ["npm", "run", "build"], confirm = true, timeout = 600 }
