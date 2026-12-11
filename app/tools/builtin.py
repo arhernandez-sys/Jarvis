@@ -81,11 +81,21 @@ class Project:
 
 
 @dataclass(frozen=True)
+class LauncherConfig:
+    """[launcher]: open any Start-menu app by name (shells/admin tools blocked by default)."""
+
+    enabled: bool = True
+    allow: tuple[str, ...] = ()  # exact Start-menu names to unblock, e.g. "Terminal"
+    block: tuple[str, ...] = ()  # extra names to block
+
+
+@dataclass(frozen=True)
 class Allowlist:
     apps: dict[str, App] = field(default_factory=dict)
     websites: dict[str, str] = field(default_factory=dict)
     folders: dict[str, Path] = field(default_factory=dict)
     projects: dict[str, Project] = field(default_factory=dict)
+    launcher: LauncherConfig = field(default_factory=lambda: LauncherConfig())
 
 
 def load_allowlist(path: Path) -> Allowlist:
@@ -97,7 +107,7 @@ def load_allowlist(path: Path) -> Allowlist:
             data = tomllib.load(f)
         except tomllib.TOMLDecodeError as exc:
             raise AllowlistError(f"{path.name}: {exc}") from exc
-    unknown = set(data) - {"apps", "websites", "folders", "projects"}
+    unknown = set(data) - {"apps", "websites", "folders", "projects", "launcher"}
     if unknown:
         raise AllowlistError(f"{path.name}: unknown section(s) {sorted(unknown)}")
 
@@ -133,7 +143,20 @@ def load_allowlist(path: Path) -> Allowlist:
         folders[name] = folder.resolve(strict=True)
 
     projects = {name: _project(name, entry) for name, entry in _section(data, "projects").items()}
-    return Allowlist(apps, websites, folders, projects)
+    return Allowlist(apps, websites, folders, projects, _launcher(data.get("launcher", {})))
+
+
+def _launcher(raw: Any) -> LauncherConfig:
+    if not isinstance(raw, dict) or set(raw) - {"enabled", "allow", "block"}:
+        raise AllowlistError("[launcher] may only contain enabled, allow and block")
+    enabled = raw.get("enabled", True)
+    lists = [raw.get("allow", []), raw.get("block", [])]
+    if not isinstance(enabled, bool) or not all(
+        isinstance(v, list) and all(isinstance(s, str) and 0 < len(s) <= 80 for s in v)
+        for v in lists
+    ):
+        raise AllowlistError("[launcher]: enabled = true/false; allow/block = lists of app names")
+    return LauncherConfig(enabled, tuple(lists[0]), tuple(lists[1]))
 
 
 def _project(name: str, entry: Any) -> Project:
@@ -268,6 +291,7 @@ def build_registry(
     is_running: ProcessLister = process_running,
     windows: WindowLister = windowed_process_names,
     now: Callable[[], datetime] = lambda: datetime.now().astimezone(),
+    app_launcher: bool = False,
 ) -> Registry:
     reg = Registry()
 
@@ -285,7 +309,7 @@ def build_registry(
         )
     )
 
-    if allow.apps:
+    if allow.apps and not app_launcher:  # with the launcher, app_tools provides these
         names = sorted(allow.apps)
         app_field = (_choice(names, "Which approved app"), ...)
 

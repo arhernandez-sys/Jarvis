@@ -26,3 +26,11 @@ github = "https://github.com"
 # checks.tests = ["uv", "run", "pytest", "-q"]
 # checks.lint = ["npm", "run", "lint"]
 # checks.build = { run = ["npm", "run", "build"], confirm = true, timeout = 600 }
+
+[launcher]
+# "Open <any app>" uses your Start menu; apps listed under [apps] are checked first.
+# Shells, terminals, Registry Editor, admin consoles, DB/language prompts and uninstallers
+# are blocked by default. Unblock by exact Start-menu name, or block more:
+# enabled = true
+# allow = ["Terminal"]
+# block = ["Steam"]
